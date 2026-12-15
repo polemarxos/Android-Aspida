@@ -176,7 +176,10 @@ class AspidaVpnService : VpnService() {
             val err = Native.start(fd, mtu, uapi, ipv6)
             if (err.isNotEmpty()) throw IllegalStateException(err)
 
+            waitingForNetwork = false
             _state.value = VpnState.On(if (tunnel != null) tunnelName else null)
+            followed?.let { runCatching { setUnderlyingNetworks(arrayOf(it)) } }
+            updateNotification()
             watchNetwork()
             watchPackages()
             startPolling()
@@ -221,80 +224,180 @@ class AspidaVpnService : VpnService() {
         }
     }
 
+    // ---- Network changes ----
+    // When the phone moves to another network (Wi-Fi ↔ mobile data), everything stops: the VPN,
+    // ad blocking and WireGuard. Android then switches networks freely, as if Aspida weren't
+    // there. As soon as the new network works, everything starts again on it.
+    // Android's "default network" callback reports Aspida's own VPN on some phones, so Aspida
+    // watches the real networks itself and asks Android which one it uses.
+
+    @Volatile private var networkIpv6 = false
+    @Volatile private var builtOn: Long? = null
+    private var followed: Network? = null
+    private var checkJob: Job? = null
+    /** Stopped because the network changed or went away; starts again with the next network. */
+    @Volatile private var waitingForNetwork = false
+    /** Network details as the callback gave them (only these carry the Wi-Fi name). */
+    private val lastCaps = java.util.concurrent.ConcurrentHashMap<Long, NetworkCapabilities>()
+
     private fun watchNetwork() {
         if (netCallback != null) return
         val cm = getSystemService(ConnectivityManager::class.java)
-        fun changed(network: Network, caps: NetworkCapabilities) {
-            // Android sometimes reports Aspida's own VPN here (with the real network's type on
-            // it). Following that would make the VPN its own way out: ignore it.
-            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
-            val wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-            Native.setWifi(wifi)
-            Tunnel.onWifi = wifi
-            // Some updates come without the Wi-Fi name: keep the one we know for this network,
-            // or automatic mode would switch the tunnel on and off.
-            val name = if (!wifi) null else Tunnel.cleanSsid((caps.transportInfo as? WifiInfo)?.ssid) ?: legacySsid()
-            Tunnel.ssid = if (wifi && name == null && network == underlying) Tunnel.ssid else name
-            releaseMobileRequest()
-            debugCallbackNetwork = "$network (${if (wifi) "Wi-Fi" else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) "mobile data" else "other"}, working: ${caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)})"
-            if (network != underlying) note("network: now ${if (wifi) "Wi-Fi" else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) "mobile data" else "other"}")
-            if (networkSwitch.update(network.networkHandle)) {
-                // Moved to another network: rebuild the VPN so nothing stays tied to the old one
-                // (the WireGuard server's address is looked up again, all apps reconnect at once).
-                setUnderlyingNetworks(arrayOf(network))
-                restartForNewNetwork()
-            } else if (underlying != network) {
-                setUnderlyingNetworks(arrayOf(network))
-                checkTunnelChoice()
-            }
-            underlying = network
-        }
-        // This callback only reports the default (real) network, so its details are the ones to use.
-        fun linkChanged(network: Network, lp: LinkProperties) {
-            if (cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != false) return
-            val v6 = hasIpv6(lp)
-            if (lp.mtu == Tunnel.pathMtu && v6 == Tunnel.networkIpv6) return
-            Tunnel.pathMtu = lp.mtu
-            Tunnel.networkIpv6 = v6
-            Control.applyOptions()
-        }
+        val req = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
         // From Android 12 the Wi-Fi name comes only to callbacks asking for location info.
         val cb = if (Build.VERSION.SDK_INT >= 31) {
             object : ConnectivityManager.NetworkCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) {
-                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = changed(network, caps)
-                override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) = linkChanged(network, lp)
-                override fun onLost(network: Network) = lost(network)
+                override fun onAvailable(network: Network) = scheduleCheck()
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = capsChanged(network, caps)
+                override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) = scheduleCheck()
+                override fun onLost(network: Network) = networkLost(network)
             }
         } else {
             object : ConnectivityManager.NetworkCallback() {
-                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = changed(network, caps)
-                override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) = linkChanged(network, lp)
-                override fun onLost(network: Network) = lost(network)
+                override fun onAvailable(network: Network) = scheduleCheck()
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = capsChanged(network, caps)
+                override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) = scheduleCheck()
+                override fun onLost(network: Network) = networkLost(network)
             }
         }
-        // Aspida is outside its own VPN, so its default network is the real one (Wi-Fi or mobile).
-        // (lost() is a member: see below.)
-        cm.registerDefaultNetworkCallback(cb)
+        cm.registerNetworkCallback(req, cb)
         netCallback = cb
+    }
+
+    private fun capsChanged(network: Network, caps: NetworkCapabilities) {
+        lastCaps[network.networkHandle] = caps
+        scheduleCheck()
+    }
+
+    private fun networkLost(network: Network) {
+        lastCaps.remove(network.networkHandle)
+        scheduleCheck()
+    }
+
+    /** Networks change in bursts: look once things are quiet for a moment. */
+    private fun scheduleCheck() {
+        checkJob?.cancel()
+        checkJob = scope.launch {
+            delay(1500)
+            startLock.withLock { checkNetwork() }
+        }
+    }
+
+    private suspend fun checkNetwork() {
+        if (!Store.enabled) return
+        val net = mainNetwork()
+        if (net == null) {
+            if (_state.value is VpnState.On) {
+                note("network: lost, everything stopped")
+                pauseForNetwork("No network")
+            }
+            askForMobileLater()
+            return
+        }
+        releaseMobileRequest()
+        val changed = updateNetworkInfo(net)
+        val type = typeOf(net)
+        when {
+            waitingForNetwork -> {
+                note("network: $type, starting again")
+                waitingForNetwork = false
+                startVpn()
+            }
+            _state.value is VpnState.On && net.networkHandle != builtOn -> {
+                debugNetworkRestarts++
+                note("network: now $type, everything stopped and started again")
+                pauseForNetwork("Switching to $type")
+                waitingForNetwork = false
+                startVpn()
+            }
+            _state.value is VpnState.On -> {
+                if (changed) Control.applyOptions()
+                checkTunnelChoice()
+            }
+        }
+    }
+
+    /** Stops the VPN (ad blocking, firewall, WireGuard) but keeps Aspida ready to start again. */
+    private fun pauseForNetwork(why: String) {
+        waitingForNetwork = true
+        if (Native.available()) Native.stop()
+        runCatching { setUnderlyingNetworks(null) }
+        _state.value = VpnState.Starting
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification("Waiting for the network…", why))
+    }
+
+    /** The real network Android uses now (never a VPN), or null. */
+    private fun mainNetwork(): Network? {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        fun usable(n: Network?): Boolean {
+            val c = n?.let { cm.getNetworkCapabilities(it) } ?: return false
+            return !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+        cm.activeNetwork?.let { if (usable(it)) return it }
+        // Android named nothing (or a VPN): take a working real network, Wi-Fi first.
+        @Suppress("DEPRECATION")
+        val working = cm.allNetworks.filter {
+            usable(it) && cm.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        }
+        return working.firstOrNull { isWifi(cm.getNetworkCapabilities(it)) } ?: working.firstOrNull()
+    }
+
+    private fun isWifi(c: NetworkCapabilities?) = c != null &&
+        (c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+
+    private fun typeOf(net: Network): String {
+        val c = lastCaps[net.networkHandle] ?: getSystemService(ConnectivityManager::class.java).getNetworkCapabilities(net)
+        return when {
+            isWifi(c) -> "Wi-Fi"
+            c?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "mobile data"
+            else -> "other network"
+        }
+    }
+
+    /** Wi-Fi or mobile, Wi-Fi name, packet size, IPv6 of [net]. True if size or IPv6 changed. */
+    private fun updateNetworkInfo(net: Network): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val caps = lastCaps[net.networkHandle] ?: cm.getNetworkCapabilities(net)
+        val wifi = isWifi(caps)
+        Native.setWifi(wifi)
+        Tunnel.onWifi = wifi
+        // Some updates come without the Wi-Fi name: keep the one we know for this network,
+        // or automatic mode would switch the tunnel on and off.
+        val name = if (!wifi) null else Tunnel.cleanSsid((caps?.transportInfo as? WifiInfo)?.ssid) ?: legacySsid()
+        Tunnel.ssid = if (wifi && name == null && net == followed) Tunnel.ssid else name
+        val lp = cm.getLinkProperties(net)
+        val mtu = lp?.mtu ?: 0
+        val v6 = hasIpv6(lp)
+        val changed = mtu != Tunnel.pathMtu || v6 != Tunnel.networkIpv6
+        Tunnel.pathMtu = mtu
+        Tunnel.networkIpv6 = v6
+        networkIpv6 = v6
+        debugNetworkIpv6 = v6
+        followed = net
+        debugCallbackNetwork = "$net (${typeOf(net)}, working: ${caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)})"
+        return changed
+    }
+
+    /** The network right now, before the VPN is built. */
+    private fun readNetworkNow() {
+        val net = mainNetwork() ?: return
+        updateNetworkInfo(net)
+        builtOn = net.networkHandle
     }
 
     private var lostJob: Job? = null
     private var mobileRequest: ConnectivityManager.NetworkCallback? = null
 
-    /** The network went away. If no other one takes over (Wi-Fi turned off and mobile data doesn't
-     *  come up by itself), ask Android for mobile data. */
-    private fun lost(network: Network) {
-        if (underlying != null && network != underlying) return // not the one we follow (e.g. our own VPN)
-        note("network: lost")
-        debugCallbackNetwork = "lost"
-        setUnderlyingNetworks(null)
-        underlying = null
-        lostJob?.cancel()
+    /** No network: if none comes back by itself in 3 s (Wi-Fi turned off and mobile data doesn't
+     *  come up), ask Android for mobile data. */
+    private fun askForMobileLater() {
+        if (lostJob?.isActive == true || mobileRequest != null) return
         lostJob = scope.launch {
             delay(3000)
-            val cm = getSystemService(ConnectivityManager::class.java)
-            if (cm.activeNetwork != null || mobileRequest != null || _state.value !is VpnState.On) return@launch
+            if (mainNetwork() != null || mobileRequest != null || !Store.enabled) return@launch
             note("no network after 3 s: asking for mobile data")
             val req = NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
@@ -305,7 +408,8 @@ class AspidaVpnService : VpnService() {
                     note("mobile data is up")
                 }
             }
-            runCatching { cm.requestNetwork(req, cb) }.onSuccess { mobileRequest = cb }
+            runCatching { getSystemService(ConnectivityManager::class.java).requestNetwork(req, cb) }
+                .onSuccess { mobileRequest = cb }
                 .onFailure { note("asking for mobile data failed: ${it.message}") }
         }
     }
@@ -321,56 +425,6 @@ class AspidaVpnService : VpnService() {
     @Suppress("DEPRECATION")
     private fun legacySsid(): String? =
         runCatching { Tunnel.cleanSsid(applicationContext.getSystemService(WifiManager::class.java).connectionInfo?.ssid) }.getOrNull()
-
-    /** The network right now, before the VPN is built (the callback follows changes later). */
-    private fun readNetworkNow() {
-        val cm = getSystemService(ConnectivityManager::class.java)
-        // The default-network callback is the one source of truth once it has spoken; before
-        // that (first start) the active network.
-        val net = underlying ?: cm.activeNetwork?.takeIf {
-            cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == false
-        }
-        val caps = net?.let { cm.getNetworkCapabilities(it) } ?: return
-        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
-        networkSwitch.start(net.networkHandle)
-        builtOn = net.networkHandle
-        val lp = cm.getLinkProperties(net)
-        networkIpv6 = hasIpv6(lp)
-        Tunnel.networkIpv6 = networkIpv6
-        Tunnel.pathMtu = lp?.mtu ?: 0
-        debugNetworkIpv6 = networkIpv6
-        val wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-        Tunnel.onWifi = wifi
-        Native.setWifi(wifi)
-        Tunnel.ssid = if (wifi) Tunnel.cleanSsid((caps.transportInfo as? WifiInfo)?.ssid) ?: legacySsid() else null
-    }
-
-    @Volatile private var networkIpv6 = false
-    @Volatile private var builtOn: Long? = null
-
-    private val networkSwitch = NetworkSwitch()
-    private var underlying: Network? = null
-    private var switchJob: Job? = null
-
-    /** A short wait first, so a flickering connection doesn't rebuild the VPN again and again. */
-    private fun restartForNewNetwork() {
-        switchJob?.cancel()
-        switchJob = scope.launch {
-            delay(3000)
-            if (_state.value !is VpnState.On) return@launch
-            // Back on the network the VPN was built on (a short hop to mobile data and back,
-            // as Xiaomi's "dual acceleration" does): nothing to rebuild.
-            val now = underlying?.networkHandle
-            if (now != null && now == builtOn) {
-                networkSwitch.start(now)
-                note("network hop ignored (back on the same network)")
-                return@launch
-            }
-            debugNetworkRestarts++
-            note("rebuilt: moved to another network")
-            startLock.withLock { startVpn() }
-        }
-    }
 
     /** Automatic mode: the network changed so that the tunnel should go on or off. */
     private fun checkTunnelChoice() {

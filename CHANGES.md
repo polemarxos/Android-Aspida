@@ -1,5 +1,10 @@
 # Changes
 
+## 1.4.0
+- **New way of switching networks (your idea):** when the phone moves between Wi-Fi and mobile data, Aspida stops everything (VPN, ad blocking, firewall, WireGuard), lets Android switch freely, and starts everything again as soon as the new network works. The notification shows "Waiting for the network…" meanwhile.
+- Aspida now watches the real networks itself (Android sometimes reported Aspida's own VPN as the main network, so switches were missed).
+- If there is no network 3 seconds after Wi-Fi goes, Aspida asks Android for mobile data.
+
 ## 1.3.11
 - Fixed: Android sometimes reported Aspida's own VPN as the "main network". Aspida followed it, so it kept using mobile data's packet size on Wi-Fi and could tell Android the VPN runs over itself. It now ignores its own VPN and follows only Wi-Fi or mobile data.
 
