@@ -5,6 +5,9 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"encoding/hex"
+	"io"
+	"net/netip"
+	"os"
 	"testing"
 )
 
@@ -158,3 +161,20 @@ func TestQUICServerName(t *testing.T) {
 	}
 }
 
+// Without IPv6, UDP over IPv6 (QUIC) is answered "unreachable" at once, like TCP gets a reset.
+func TestNoIPv6Refused(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	e := &Engine{tun: w}
+	src, dst := netip.MustParseAddrPort("[fd00:a5:1d::1]:5000"), netip.MustParseAddrPort("[2a00:1450::1]:443")
+	e.outbound(buildUDP(src, dst, []byte("quic")))
+	w.Close()
+	got, _ := io.ReadAll(r)
+	p, ok := parsePacket(got)
+	if !ok || p.ver != 6 || p.proto != protoICMPv6 || p.dst != src.Addr() {
+		t.Fatalf("no ICMPv6 unreachable: %x", got)
+	}
+}

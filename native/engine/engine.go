@@ -457,8 +457,9 @@ func (e *Engine) outbound(pkt []byte) {
 	}
 	if p.ver == 6 && !e.v6 {
 		// No IPv6 in the tunnel: refuse quickly so apps use IPv4 (and nothing leaks).
-		if p.proto == protoTCP && p.tcpFlags&tcpRST == 0 && p.l4Len > 0 {
-			e.writeTun(buildRSTReply(&p))
+		// QUIC and other UDP get "unreachable" so browsers don't wait for an answer over IPv6.
+		if p.l4Len > 0 {
+			e.refuse(&p, nil)
 		}
 		return
 	}

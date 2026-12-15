@@ -1,5 +1,8 @@
 # Changes
 
+## 1.3.6
+- **Faster loading when IPv6 isn't available** (for example a VPN server without IPv6): browsers trying QUIC over IPv6 are now told "no" at once and switch to IPv4, instead of waiting.
+
 ## 1.3.5
 - **QUIC is allowed again, and checked.** Aspida now reads the site name in QUIC (HTTP/3) connections, the same way it does for HTTPS, so apps and browsers keep using fast QUIC and ad servers are still stopped.
 - "Block QUIC" is now off by default. You can still turn it on in Ad block.
