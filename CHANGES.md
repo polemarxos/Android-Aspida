@@ -1,5 +1,8 @@
 # Changes
 
+## 1.4.2
+- **Update button** at the top right of Home: one tap checks for a new Aspida and updates the block lists. It keeps going if you close the window.
+
 ## 1.4.1
 - Faster reconnect after a network switch: WireGuard now goes out on exactly the new network, so it doesn't lose its first tries on the old one (your log showed up to 20 seconds without DNS answers right after switching to Wi-Fi).
 

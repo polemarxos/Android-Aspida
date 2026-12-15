@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -80,6 +81,7 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
     val hasConfigs = Store.configNames().isNotEmpty()
     val on = state is VpnState.On
     val busy = state is VpnState.Starting
+    var checkUpdates by remember { mutableStateOf(false) }
 
     Column(
         Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -87,8 +89,10 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Aspida", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            IconButton(onClick = { checkUpdates = true }) { Icon(Icons.Default.Sync, "Check for updates") }
             IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Settings") }
         }
+        if (checkUpdates) UpdateAllDialog { checkUpdates = false }
 
         Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
             PowerShield(on = on, busy = busy) {

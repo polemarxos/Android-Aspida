@@ -82,6 +82,14 @@ class LayoutCheck {
     }
 
     @Test fun home() = shot("home", { HomeScreen({}, {}, {}) })
+
+    @Test fun updateAll() {
+        com.polemarxos.aspida.ui.UpdateCheck.showDemo = true
+        com.polemarxos.aspida.ui.UpdateCheck.app.value = com.polemarxos.aspida.ui.CheckLine.Found("Aspida 1.5.0 is available")
+        com.polemarxos.aspida.ui.UpdateCheck.lists.value = com.polemarxos.aspida.ui.CheckLine.Failed("Some block lists could not be updated:\nEasyList: timeout")
+        com.polemarxos.aspida.ui.UpdateCheck.update.value = null
+        shot("update-all", { com.polemarxos.aspida.ui.UpdateAllDialog {} })
+    }
     @Test fun firewall() = shot("firewall", { AppsTab({}) })
     @Test fun firewallDetail() = shot("firewall-detail", { AppsTab({}) }) { click("Chat") }
     @Test fun auditor() = shot("auditor", { AppsTab({}, auditFirst = true) })
