@@ -1,5 +1,9 @@
 # Changes
 
+## 1.3.5
+- **QUIC is allowed again, and checked.** Aspida now reads the site name in QUIC (HTTP/3) connections, the same way it does for HTTPS, so apps and browsers keep using fast QUIC and ad servers are still stopped.
+- "Block QUIC" is now off by default. You can still turn it on in Ad block.
+
 ## 1.3.4
 - **QUIC is no longer shown as "blocked".** Apps and browsers simply use normal HTTPS instead; these lines don't count as blocked connections any more and show as "QUIC → HTTPS" in the log.
 - **No more waiting:** QUIC is now refused at once, so Firefox, Messenger and others switch to HTTPS immediately instead of after a pause.

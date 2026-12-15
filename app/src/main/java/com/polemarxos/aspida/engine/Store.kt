@@ -123,7 +123,7 @@ object Store {
         set(v) = setBool("sni", v)
 
     var blockQuic: Boolean
-        get() = bool("blockQuic", true)
+        get() = bool("blockQuic", false)
         set(v) = setBool("blockQuic", v)
 
     var dnsChoice: DnsChoice

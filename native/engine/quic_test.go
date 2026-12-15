@@ -1,0 +1,160 @@
+package engine
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/binary"
+	"encoding/hex"
+	"testing"
+)
+
+// realClientHello makes the ClientHello Go's own QUIC client would send.
+func realClientHello(t *testing.T, name string) []byte {
+	t.Helper()
+	c := tls.QUICClient(&tls.QUICConfig{TLSConfig: &tls.Config{ServerName: name, NextProtos: []string{"h3"}, MinVersion: tls.VersionTLS13}})
+	c.SetTransportParameters([]byte{})
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		ev := c.NextEvent()
+		switch ev.Kind {
+		case tls.QUICWriteData:
+			return append([]byte(nil), ev.Data...)
+		case tls.QUICNoEvent:
+			t.Fatal("no ClientHello")
+		}
+	}
+}
+
+func appendVarint(b []byte, v uint64) []byte {
+	switch {
+	case v < 1<<6:
+		return append(b, byte(v))
+	case v < 1<<14:
+		return append(b, byte(v>>8)|0x40, byte(v))
+	default:
+		return append(b, byte(v>>24)|0x80, byte(v>>16), byte(v>>8), byte(v))
+	}
+}
+
+type cryptoPart struct {
+	off  uint64
+	data []byte
+}
+
+// buildInitial makes a protected client Initial packet the way a QUIC client does.
+func buildInitial(t *testing.T, version uint32, dcid []byte, pn uint32, parts []cryptoPart) []byte {
+	t.Helper()
+	k, err := newQUICKeys(version, dcid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload []byte
+	for _, p := range parts {
+		payload = append(payload, 0x06)
+		payload = appendVarint(payload, p.off)
+		payload = appendVarint(payload, uint64(len(p.data)))
+		payload = append(payload, p.data...)
+	}
+	for len(payload) < 1100 { // clients pad Initials to 1200 bytes
+		payload = append(payload, 0)
+	}
+	typ := byte(0)
+	if version == quicV2 {
+		typ = 1
+	}
+	hdr := []byte{0xc0 | typ<<4 | 3} // 4-byte packet number
+	hdr = binary.BigEndian.AppendUint32(hdr, version)
+	hdr = append(hdr, byte(len(dcid)))
+	hdr = append(hdr, dcid...)
+	hdr = append(hdr, 0) // no source ID
+	hdr = append(hdr, 0) // no token
+	hdr = appendVarint(hdr, uint64(4+len(payload)+16))
+	pnOffset := len(hdr)
+	hdr = binary.BigEndian.AppendUint32(hdr, pn)
+	nonce := append([]byte(nil), k.iv...)
+	for i := 0; i < 4; i++ {
+		nonce[11-i] ^= byte(pn >> (8 * i))
+	}
+	pkt := k.aead.Seal(append([]byte(nil), hdr...), nonce, payload, hdr)
+	mask := make([]byte, 16)
+	k.hp.Encrypt(mask, pkt[pnOffset+4:pnOffset+20])
+	pkt[0] ^= mask[0] & 0x0f
+	for i := 0; i < 4; i++ {
+		pkt[pnOffset+i] ^= mask[1+i]
+	}
+	return pkt
+}
+
+// clientInitials sends a ClientHello the way real clients do: in Initial packets that each fit
+// in 1200 bytes.
+func clientInitials(t *testing.T, version uint32, dcid []byte, name string) [][]byte {
+	ch := realClientHello(t, name)
+	var out [][]byte
+	for off := 0; off < len(ch); off += 1000 {
+		end := min(off+1000, len(ch))
+		out = append(out, buildInitial(t, version, dcid, uint32(len(out)), []cryptoPart{{uint64(off), ch[off:end]}}))
+	}
+	return out
+}
+
+func TestQUICKeys(t *testing.T) {
+	// RFC 9001, appendix A.1.
+	dcid, _ := hex.DecodeString("8394c8f03e515708")
+	k, err := newQUICKeys(quicV1, dcid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hex.EncodeToString(k.iv) != "fa044b2f42a3fd3b46fb255c" {
+		t.Fatalf("iv %x", k.iv)
+	}
+	mask := make([]byte, 16)
+	sample, _ := hex.DecodeString("d1b1c98dd7689fb8ec11d242b123dc9b")
+	k.hp.Encrypt(mask, sample)
+	if hex.EncodeToString(mask[:5]) != "437b9aec36" { // RFC 9001 A.2
+		t.Fatalf("hp mask %x", mask[:5])
+	}
+}
+
+func TestQUICServerName(t *testing.T) {
+	dcid := []byte{1, 2, 3, 4, 5, 6, 7, 8}
+	for _, v := range []uint32{quicV1, quicV2} {
+		var q quicHello
+		var sni string
+		var done bool
+		for _, d := range clientInitials(t, v, dcid, "ads.example.com") {
+			if len(d) > 1252 {
+				t.Fatalf("Initial too big: %d", len(d))
+			}
+			sni, done = q.feed(d)
+		}
+		if !done || sni != "ads.example.com" {
+			t.Fatalf("v%x: %q %v", v, sni, done)
+		}
+	}
+
+	// Like Chrome: a ClientHello split over two packets, pieces out of order.
+	ch := realClientHello(t, "www.example.org")
+	ch = append(ch, make([]byte, 1500)...) // a big (post-quantum) key share makes it longer
+	l := len(ch) - 4
+	ch[1], ch[2], ch[3] = byte(l>>16), byte(l>>8), byte(l)
+	mid := len(ch) / 2
+	var q quicHello
+	if _, done := q.feed(buildInitial(t, quicV1, dcid, 0, []cryptoPart{{uint64(mid), ch[mid : mid+200]}, {0, ch[:mid]}})); done {
+		t.Fatal("done after half")
+	}
+	sni, done := q.feed(buildInitial(t, quicV1, dcid, 1, []cryptoPart{{uint64(mid + 200), ch[mid+200:]}}))
+	if !done || sni != "www.example.org" {
+		t.Fatalf("split: %q %v", sni, done)
+	}
+
+	// Not QUIC, or a connection already running: passed on at once.
+	for _, d := range [][]byte{[]byte("hello"), {0x40, 1, 2, 3, 4, 5, 6, 7, 8, 9}} {
+		var q quicHello
+		if sni, done := q.feed(d); !done || sni != "" {
+			t.Fatalf("%q: %q %v", d, sni, done)
+		}
+	}
+}
+

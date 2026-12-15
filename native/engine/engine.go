@@ -100,7 +100,7 @@ var (
 )
 
 func init() {
-	opts.Store(&Options{AdBlock: true, SNI: true, BlockQUIC: true})
+	opts.Store(&Options{AdBlock: true, SNI: true})
 	r := map[int]Rule{}
 	rules.Store(&r)
 	blocklist.Store(NewBlocklist())
@@ -126,6 +126,11 @@ type flow struct {
 	hello     []byte
 	helloNext uint32
 	helloSeen int
+
+	// QUIC: the first datagrams are held until the server name is known, so a blocked server
+	// never gets the request.
+	quic     *quicHello
+	quicHeld [][]byte
 }
 
 // feedHello adds a TCP segment to the ClientHello being collected. done means no more
@@ -510,6 +515,34 @@ func (e *Engine) outbound(pkt []byte) {
 				e.refuse(&p, f)
 				return
 			}
+		}
+	}
+	if p.proto == protoUDP && p.dport == 443 && !f.sniDone {
+		if f.quic == nil {
+			f.quic = &quicHello{}
+		}
+		sni, done := f.quic.feed(p.payload)
+		if !done {
+			f.quicHeld = append(f.quicHeld, append([]byte(nil), pkt...))
+			return
+		}
+		f.sniDone = true
+		f.quic = nil
+		held := f.quicHeld
+		f.quicHeld = nil
+		if sni != "" {
+			e.rememberName(p.dst, sni)
+			o := opts.Load()
+			if o.AdBlock && o.SNI && blocklist.Load().Blocked(sni) {
+				f.blocked = ActSNI
+				Log.add(Event{UID: f.uid, Kind: "udp", Host: sni, Addr: p.dst.String(), Port: int(p.dport), Act: ActSNI})
+				e.refuse(&p, f)
+				return
+			}
+		}
+		for _, h := range held {
+			Log.bytes(f.uid, len(h), 0)
+			e.send(f.tunnel, h)
 		}
 	}
 	if p.proto == protoTCP && p.tcpFlags&(tcpFIN|tcpRST) != 0 {

@@ -148,12 +148,12 @@ fun AdBlockScreen() {
         SectionCard("More blocking") {
             SwitchRow(
                 "Block HTTPS ad servers",
-                "Also blocks ads in encrypted connections",
+                "Also blocks ads in encrypted connections (HTTPS and QUIC)",
                 Store.sniBlock, enabled = adBlock,
             ) { Store.sniBlock = it; Control.applyOptions() }
             SwitchRow(
                 "Block QUIC",
-                "Helps block more ads (recommended)",
+                "Not needed: ads over QUIC are blocked too. Turn on only if a site shows ads.",
                 Store.blockQuic,
             ) { Store.blockQuic = it; Control.applyOptions() }
         }

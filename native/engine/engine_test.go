@@ -499,8 +499,42 @@ func TestDirectMode(t *testing.T) {
 		t.Fatalf("canary: rcode %d, %v", buf[3]&0x0f, err)
 	}
 
+	// QUIC allowed and checked: an allowed server name gets through, a blocked one is refused.
+	SetOptions(`{"adblock":true,"sni":true,"blockQuic":false,"dns":["127.0.0.1"],"log":true}`)
+	us, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(netip.AddrPortFrom(ip, 443)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer us.Close()
+	go func() {
+		b := make([]byte, 2000)
+		for {
+			n, from, err := us.ReadFromUDP(b)
+			if err != nil {
+				return
+			}
+			us.WriteToUDP(b[:n], from)
+		}
+	}()
+	for i, name := range []string{"news.example.com", "ads.example.com"} {
+		qc, err := ph.net.DialUDPAddrPort(netip.MustParseAddrPort(fmt.Sprintf("10.111.222.1:%d", 41000+i)), netip.AddrPortFrom(ip, 443))
+		if err != nil {
+			t.Fatal(err)
+		}
+		dcid := []byte{1, 2, 3, 4, 5, 6, 7, byte(i)}
+		for _, d := range clientInitials(t, quicV1, dcid, name) {
+			qc.Write(d)
+		}
+		qc.SetReadDeadline(time.Now().Add(time.Second))
+		_, err = qc.Read(buf)
+		if blocked := name == "ads.example.com"; blocked != (err != nil) {
+			t.Fatalf("QUIC to %s: %v\n%s", name, err, Events(0))
+		}
+		qc.Close()
+	}
+
 	ev := Events(0)
-	for _, want := range []string{`"x":1`, `"x":4`, `"k":"dns","h":"ads.example.com"`} {
+	for _, want := range []string{`"x":1`, `"x":4`, `"k":"dns","h":"ads.example.com"`, `"k":"udp","h":"ads.example.com"`} {
 		if !strings.Contains(ev, want) {
 			t.Errorf("log lacks %s: %s", want, ev)
 		}
