@@ -1,5 +1,8 @@
 # Changes
 
+## 1.4.4
+- **Skip Aspida completely:** new card in the VPN tab to pick apps that connect directly, as if Aspida were off (no VPN, WireGuard, firewall or ad blocking). The same switch is in each app's page in Apps, now called "Skip Aspida completely".
+
 ## 1.4.3
 - **Android Auto works with Aspida on.** Android Auto refuses to connect to the car while any VPN covers it ("error 21"), even with WireGuard skipped. It now skips Aspida's VPN completely ("Skip the VPN" in Apps; you can change it there).
 

@@ -156,7 +156,7 @@ private fun AppRow(app: AppInfo, rule: AppRule, st: AppStats?, onClick: () -> Un
         Column(Modifier.weight(1f)) {
             Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
             val line = when {
-                rule.bypass -> "Skips the VPN"
+                rule.bypass -> "Skips Aspida"
                 st != null -> "${formatBytes(st.up + st.down)} · ${st.blocked} blocked"
                 else -> app.pkg
             }
@@ -209,8 +209,8 @@ private fun AppDetail(app: AppInfo, rule: AppRule, st: AppStats?, onRule: (AppRu
         SwitchRow("Block on Wi-Fi", null, rule.wifi, enabled = !rule.bypass) { onRule(rule.copy(wifi = it)) }
         SwitchRow("Block on mobile data", null, rule.mobile, enabled = !rule.bypass) { onRule(rule.copy(mobile = it)) }
         SwitchRow(
-            "Skip the VPN",
-            "For apps that don't work with a VPN. This app gets no firewall, ad blocking or tunnel.",
+            "Skip Aspida completely",
+            "Connects directly, as if Aspida were off: no VPN, WireGuard, firewall or ad blocking. For apps that don't work with any VPN, like Android Auto.",
             rule.bypass,
         ) { onRule(rule.copy(bypass = it)) }
         OutlinedButton(onClick = onLog) { Text("Show this app's connections") }

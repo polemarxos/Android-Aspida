@@ -37,7 +37,7 @@ object DebugInfo {
         appendLine("DNS: ${Store.dnsChoice.label}, servers used: ${Store.upstreamDns(if (Tunnel.wanted()) Store.activeWg() else null)}")
         appendLine("lists: ${Blocklists.total.value} blocked servers")
         val rules = Store.rules().values
-        appendLine("app rules: ${rules.count { it.wifi || it.mobile }} blocked, ${rules.count { it.bypass }} skip the VPN, block new apps: ${Store.blockNewApps}")
+        appendLine("app rules: ${rules.count { it.wifi || it.mobile }} blocked, ${rules.count { it.bypass }} skip Aspida completely, block new apps: ${Store.blockNewApps}")
         appendLine()
 
         appendLine("[Tunnel]")

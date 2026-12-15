@@ -83,6 +83,7 @@ import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import com.polemarxos.aspida.engine.AppInfo
 import com.polemarxos.aspida.engine.Apps
+import com.polemarxos.aspida.engine.AppRule
 import com.polemarxos.aspida.engine.AspidaVpnService
 import com.polemarxos.aspida.engine.Control
 import com.polemarxos.aspida.engine.DnsChoice
@@ -130,6 +131,7 @@ fun VpnScreen(activity: VpnHost) {
     var renaming by remember { mutableStateOf<String?>(null) }
     var paste by remember { mutableStateOf(false) }
     var picker by remember { mutableStateOf(false) }
+    var skipPicker by remember { mutableStateOf(false) }
 
     val pending by activity.pendingImport
     LaunchedEffect(pending) {
@@ -294,6 +296,18 @@ fun VpnScreen(activity: VpnHost) {
             )
         }
 
+        // ---- apps outside Aspida ----
+        SectionCard("Skip Aspida completely") {
+            val skipping = Store.rules().count { it.value.bypass }
+            Text(
+                "These apps connect directly, as if Aspida were off: no VPN, no WireGuard, no firewall, no ad blocking. For apps that don't work with any VPN, like Android Auto.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(onClick = { skipPicker = true }) {
+                Text(if (skipping == 0) "Choose apps" else "Choose apps ($skipping chosen)")
+            }
+        }
+
         // ---- protection ----
         SectionCard("Kill switch & DNS") {
             Text(
@@ -334,6 +348,25 @@ fun VpnScreen(activity: VpnHost) {
     }
 
     if (picker) AppPicker { picker = false }
+    if (skipPicker) {
+        val ctx = LocalContext.current
+        val before = remember { Store.rules().filterValues { it.bypass }.keys }
+        AppPicker(
+            title = "Apps that skip Aspida",
+            initial = before,
+            save = { chosen ->
+                if (chosen != before) {
+                    val rules = Store.rules()
+                    Store.setRules(
+                        (chosen + before).associateWith { pkg ->
+                            (rules[pkg] ?: AppRule()).copy(bypass = pkg in chosen)
+                        },
+                    )
+                    Control.restartIfRunning(ctx)
+                }
+            },
+        ) { skipPicker = false }
+    }
 
     if (paste) {
         var text by remember { mutableStateOf("") }
@@ -566,17 +599,21 @@ private fun AutoSettings() {
     }
 }
 
-/** Choose the apps for split tunneling. */
+/** Choose apps: for split tunneling, or for skipping Aspida completely. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AppPicker(onDone: () -> Unit) {
+private fun AppPicker(
+    title: String = if (Store.splitMode == SplitMode.ONLY) "Apps that use the tunnel" else "Apps that skip the tunnel",
+    initial: Set<String> = Store.splitApps,
+    save: (Set<String>) -> Unit = { Store.splitApps = it; Control.applyRoutes() },
+    onDone: () -> Unit,
+) {
     val apps by Apps.apps.collectAsState()
-    var chosen by remember { mutableStateOf(Store.splitApps) }
+    var chosen by remember { mutableStateOf(initial) }
     var query by rememberSaveable { mutableStateOf("") }
     var system by rememberSaveable { mutableStateOf(false) }
     fun close() {
-        Store.splitApps = chosen
-        Control.applyRoutes()
+        save(chosen)
         onDone()
     }
     val shown = remember(apps, query, system, chosen) {
@@ -589,10 +626,7 @@ private fun AppPicker(onDone: () -> Unit) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    when (Store.splitMode) {
-                        SplitMode.ONLY -> "Apps that use the tunnel"
-                        else -> "Apps that skip the tunnel"
-                    },
+                    title,
                     style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = { close() }) { Text("Done") }
