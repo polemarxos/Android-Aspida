@@ -123,6 +123,7 @@ class AspidaVpnService : VpnService() {
             if (!Native.available()) throw IllegalStateException("The network engine could not be loaded")
             StatsStore.restore(this)
             if (Apps.apps.value.isEmpty()) Apps.load(this)
+            Store.addDefaultSkips()
             readNetworkNow()
             // Aspida's own connections (WireGuard, list downloads) go out on exactly this network,
             // so right after a switch WireGuard doesn't send its first packets on the old one.

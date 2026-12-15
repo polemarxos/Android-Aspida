@@ -175,6 +175,21 @@ object Store {
         }
     }
 
+    /**
+     * Apps that can't work inside any VPN skip it from the start (once: the user can change it in
+     * Apps). Android Auto refuses to connect to the car while a VPN is on ("error 21").
+     */
+    val vpnIncompatible = listOf("com.google.android.projection.gearhead")
+
+    fun addDefaultSkips() {
+        val done = sp.getStringSet("defaultSkipsDone", emptySet()) ?: emptySet()
+        val todo = vpnIncompatible.filter { it !in done }
+        if (todo.isEmpty()) return
+        val current = rules()
+        setRules(todo.filter { current[it] == null }.associateWith { AppRule(bypass = true) })
+        p.edit().putStringSet("defaultSkipsDone", done + todo).apply()
+    }
+
     fun setRule(pkg: String, rule: AppRule) = setRules(mapOf(pkg to rule))
 
     fun setRules(changes: Map<String, AppRule>) {

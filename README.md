@@ -11,7 +11,7 @@ and WireGuard normally can't be used together. Aspida does all three in a single
 
 | | |
 |---|---|
-| **Firewall** | Block any app on Wi-Fi and/or mobile data. New apps can start blocked. Apps that don't like VPNs can skip it. |
+| **Firewall** | Block any app on Wi-Fi and/or mobile data. New apps can start blocked. Apps that don't like VPNs can skip it (Android Auto does so from the start). |
 | **Ad blocker** | Choose what to block like in AdGuard: Ads, Trackers, Social widgets, Annoyances, with AdGuard and EasyList lists and your own domains. |
 | **HTTPS ad servers** | Encrypted connections announce the server's name. Aspida reads it (without decrypting anything) and stops connections to listed servers, even when an app looks names up on its own. The same works for QUIC (HTTP/3): its first packet is read the same way, so QUIC stays fast and ad servers are still stopped. QUIC can also be blocked completely if you prefer. Firefox is told to use the phone's DNS instead of its own. |
 | **VPN (WireGuard)** | Keep several servers: add them from a `.conf` file, by pasting or by scanning a QR code, rename them and switch with one tap (also from Home). Send all apps, only chosen apps, or all but chosen apps through the tunnel; always, or automatically on untrusted Wi-Fi and mobile data. Kill switch per app, all DNS through the tunnel. Works on networks that only take small packets (like some mobile networks): tunnel packets are sized to fit. When the phone switches between Wi-Fi and mobile data, everything stops and starts again on the new network. |

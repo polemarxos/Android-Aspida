@@ -1,5 +1,8 @@
 # Changes
 
+## 1.4.3
+- **Android Auto works with Aspida on.** Android Auto refuses to connect to the car while any VPN covers it ("error 21"), even with WireGuard skipped. It now skips Aspida's VPN completely ("Skip the VPN" in Apps; you can change it there).
+
 ## 1.4.2
 - **Update button** at the top right of Home: one tap checks for a new Aspida and updates the block lists. It keeps going if you close the window.
 

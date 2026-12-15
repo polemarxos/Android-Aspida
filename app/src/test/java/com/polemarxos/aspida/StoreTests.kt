@@ -2,6 +2,7 @@ package com.polemarxos.aspida
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import com.polemarxos.aspida.engine.AppRule
 import com.polemarxos.aspida.engine.Store
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -72,5 +73,16 @@ class StoreTests {
         for (secret in listOf("yAnz5TF", "xTIBA5r", "PrivateKey", "PublicKey")) {
             assertTrue("debug log shows $secret", !log.contains(secret))
         }
+    }
+
+    @Test
+    fun androidAutoSkipsTheVpnOnce() {
+        val aa = "com.google.android.projection.gearhead"
+        Store.addDefaultSkips()
+        assertTrue(Store.rules()[aa]?.bypass == true)
+        // The user puts it back in the VPN: it stays there.
+        Store.setRule(aa, AppRule())
+        Store.addDefaultSkips()
+        assertTrue(Store.rules()[aa] == null)
     }
 }
