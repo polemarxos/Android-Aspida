@@ -304,7 +304,7 @@ object Auditor {
             _opsError.value = null
         } catch (e: Throwable) {
             val cause = (e as? java.lang.reflect.InvocationTargetException)?.targetException ?: e
-            _opsError.value = "Android did not hand out the usage history (${cause.javaClass.simpleName}: ${cause.message ?: ""})."
+            _opsError.value = "This phone doesn't allow reading the usage history (${cause.javaClass.simpleName})."
         }
     }
 

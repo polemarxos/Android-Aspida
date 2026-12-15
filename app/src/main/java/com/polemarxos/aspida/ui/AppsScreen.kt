@@ -93,7 +93,7 @@ fun AppsScreen(onShowLog: (Int) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "Tap the icons to block an app on Wi-Fi or mobile data.",
+                "Tap the Wi-Fi or mobile icon to block an app.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
             )
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
@@ -190,19 +190,19 @@ private fun AppDetail(app: AppInfo, rule: AppRule, st: AppStats?, onRule: (AppRu
             Spacer(Modifier.size(14.dp))
             Column {
                 Text(app.label, style = MaterialTheme.typography.titleLarge)
-                Text("${app.pkg} · UID ${app.uid}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(app.pkg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         val shared = Apps.forUid(app.uid).filter { it.pkg != app.pkg }
         if (shared.isNotEmpty()) {
             Text(
-                "Shares its network identity with: ${shared.joinToString { it.label }}. Blocking one blocks them all.",
+                "Shares internet access with: ${shared.joinToString { it.label }}.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         if (st != null) {
             Text(
-                "${st.allowed} connections allowed · ${st.blocked} blocked\nSent ${formatBytes(st.up)} · received ${formatBytes(st.down)} · last ${timeAgo(st.last)}",
+                "${st.allowed} allowed · ${st.blocked} blocked\nSent ${formatBytes(st.up)} · received ${formatBytes(st.down)}",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
@@ -210,7 +210,7 @@ private fun AppDetail(app: AppInfo, rule: AppRule, st: AppStats?, onRule: (AppRu
         SwitchRow("Block on mobile data", null, rule.mobile, enabled = !rule.bypass) { onRule(rule.copy(mobile = it)) }
         SwitchRow(
             "Skip the VPN",
-            "The app goes straight to the internet: no firewall, no ad blocking and no WireGuard. For apps that refuse to work with a VPN. With \"Block connections without VPN\" on in Android, such apps get no internet at all.",
+            "For apps that don't work with a VPN. This app gets no firewall, ad blocking or tunnel.",
             rule.bypass,
         ) { onRule(rule.copy(bypass = it)) }
         OutlinedButton(onClick = onLog) { Text("Show this app's connections") }

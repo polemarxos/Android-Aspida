@@ -25,10 +25,10 @@ object Tunnel {
     /** Why the tunnel is off now (for the VPN screen), or null when it's wanted. */
     fun reasonOff(): String? = when {
         Store.configNames().isEmpty() -> "No server yet: add one below"
-        Store.activeWg() == null -> "The chosen server's configuration is not valid"
+        Store.activeWg() == null -> "The chosen server is not valid"
         Store.tunnelMode == TunnelMode.OFF -> "The tunnel is off"
-        Store.tunnelMode == TunnelMode.AUTO && onWifi -> "Trusted Wi-Fi \"$ssid\": the tunnel is not needed here"
-        Store.tunnelMode == TunnelMode.AUTO -> "Mobile data: the tunnel is set to stay off here"
+        Store.tunnelMode == TunnelMode.AUTO && onWifi -> "Off on trusted Wi-Fi \"$ssid\""
+        Store.tunnelMode == TunnelMode.AUTO -> "Off on mobile data"
         else -> null
     }
 }

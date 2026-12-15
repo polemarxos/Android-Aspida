@@ -15,7 +15,7 @@ data class AppRule(val wifi: Boolean = false, val mobile: Boolean = false, val b
 
 /** DNS servers the filtered queries are sent on to. */
 enum class DnsChoice(val label: String, val servers: List<String>) {
-    TUNNEL("WireGuard config's DNS", emptyList()),
+    TUNNEL("From the VPN server", emptyList()),
     CLOUDFLARE("Cloudflare (1.1.1.1)", listOf("1.1.1.1", "1.0.0.1")),
     QUAD9("Quad9 (9.9.9.9)", listOf("9.9.9.9", "149.112.112.112")),
     GOOGLE("Google (8.8.8.8)", listOf("8.8.8.8", "8.8.4.4")),

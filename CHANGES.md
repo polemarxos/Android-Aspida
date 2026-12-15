@@ -1,5 +1,10 @@
 # Changes
 
+## 1.2.1
+- Settings: new **Update block lists** button, with when they were last updated.
+- Shorter, simpler texts everywhere.
+- Small layout fixes.
+
 ## 1.2.0
 - New **VPN tab** (instead of the WireGuard tab), in sections: status with Connect / Disconnect, when to use the tunnel, servers, split tunneling, kill switch and DNS.
 - **Split tunneling**: all apps, only the apps you choose, or all apps except the ones you choose go through WireGuard. The others still get the firewall and ad blocking.

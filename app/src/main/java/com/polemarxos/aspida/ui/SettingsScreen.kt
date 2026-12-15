@@ -27,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -47,6 +49,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.polemarxos.aspida.BuildConfig
+import com.polemarxos.aspida.engine.Blocklists
 import com.polemarxos.aspida.engine.Store
 import com.polemarxos.aspida.update.Updater
 import kotlinx.coroutines.launch
@@ -59,6 +62,8 @@ fun SettingsScreen(onBack: () -> Unit) {
     var update by remember { mutableStateOf<Updater.Update?>(null) }
     var checking by remember { mutableStateOf(false) }
     var checkResult by remember { mutableStateOf<String?>(null) }
+    var listErrors by remember { mutableStateOf<List<String>>(emptyList()) }
+    var listDone by remember { mutableStateOf(false) }
 
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -70,12 +75,12 @@ fun SettingsScreen(onBack: () -> Unit) {
         }
 
         SectionCard("Protection") {
-            SwitchRow("Start with the phone", "Protection turns on by itself when the phone starts", tick.let { Store.startOnBoot }) {
+            SwitchRow("Start with the phone", "Turns on when the phone starts", tick.let { Store.startOnBoot }) {
                 Store.startOnBoot = it
             }
             if (Build.MANUFACTURER.equals("Xiaomi", true) || Build.MANUFACTURER.equals("Redmi", true) || Build.MANUFACTURER.equals("POCO", true)) {
                 Text(
-                    "On Xiaomi phones Aspida also needs \"Autostart\" to start with the phone.",
+                    "Xiaomi phones also need \"Autostart\" for this.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 TextButton(onClick = { openXiaomiAutostart(ctx) }) { Text("Open Autostart settings") }
@@ -84,7 +89,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Store.blockNewApps = it
             }
             Text(
-                "For the strongest protection, make Aspida the \"Always-on VPN\" and turn on \"Block connections without VPN\".",
+                "Best protection: set Aspida as \"Always-on VPN\".",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             TextButton(onClick = { ctx.startActivity(Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) {
@@ -93,11 +98,38 @@ fun SettingsScreen(onBack: () -> Unit) {
             val pm = ctx.getSystemService(PowerManager::class.java)
             if (!pm.isIgnoringBatteryOptimizations(ctx.packageName)) {
                 Text(
-                    "Battery saving may stop Aspida in the background (on Xiaomi also set Battery saver → No restrictions and allow Autostart).",
+                    "Battery saving can stop Aspida.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 TextButton(onClick = { askBatteryExemption(ctx) }) { Text("Don't optimise Aspida's battery use") }
             }
+        }
+
+        SectionCard("Block lists") {
+            val busy by Blocklists.busy.collectAsState()
+            val last = Blocklists.all.filter { Blocklists.enabled(it) && it.url != null }
+                .maxOfOrNull { Store.listInfo(it.id).first } ?: 0L
+            Text(
+                if (last > 0) "Last updated ${timeAgo(last)}" else "Not downloaded yet",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(enabled = !busy, onClick = {
+                    listErrors = emptyList()
+                    listDone = false
+                    scope.launch {
+                        listErrors = Blocklists.updateAll(ctx)
+                        listDone = listErrors.isEmpty()
+                    }
+                }) { Text(if (busy) "Updating…" else "Update block lists") }
+                if (busy) {
+                    Spacer(Modifier.size(12.dp))
+                    CircularProgressIndicator(Modifier.size(24.dp))
+                }
+            }
+            if (listDone) Text("Up to date.", style = MaterialTheme.typography.bodySmall)
+            for (e in listErrors) Text(e, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            SwitchRow("Update every week", null, Store.autoUpdateLists) { Store.autoUpdateLists = it }
         }
 
         SectionCard("Look") {
@@ -131,7 +163,7 @@ fun SettingsScreen(onBack: () -> Unit) {
         SectionCard("About") {
             Text("Aspida ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyLarge)
             Text(
-                "Firewall, ad blocker and WireGuard in one VPN, without root. Everything is filtered on the phone; nothing is sent anywhere else.",
+                "Firewall, ad blocker and VPN in one app. Everything stays on your phone.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {

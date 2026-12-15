@@ -185,9 +185,9 @@ fun VpnScreen(activity: VpnHost) {
             }
             Text(
                 when (mode) {
-                    TunnelMode.OFF -> "Firewall and ad blocking work without a tunnel."
+                    TunnelMode.OFF -> "The tunnel is not used."
                     TunnelMode.ALWAYS -> "On every network."
-                    TunnelMode.AUTO -> "On Wi-Fi networks you haven't marked as trusted" + if (Store.autoOnMobile) ", and on mobile data." else "."
+                    TunnelMode.AUTO -> "On Wi-Fi you don't trust" + if (Store.autoOnMobile) " and on mobile data." else "."
                 },
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -198,8 +198,7 @@ fun VpnScreen(activity: VpnHost) {
         SectionCard("Servers") {
             if (names.isEmpty()) {
                 Text(
-                    "Add the WireGuard configuration of your server or VPN provider (Mullvad, Proton, your own server…): " +
-                        "a .conf file, its text, or its QR code.",
+                    "Add your WireGuard server: a .conf file, its text or its QR code.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -272,24 +271,23 @@ fun VpnScreen(activity: VpnHost) {
                     Text(if (count == 0) "Choose apps" else "Choose apps ($count chosen)")
                 }
                 if (count == 0 && Store.splitMode == SplitMode.ONLY) {
-                    Text("No app chosen yet: nothing goes through the tunnel.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    Text("No apps chosen yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
             }
             Text(
-                "Apps outside the tunnel still get the firewall and ad blocking. Changes apply to new connections.",
+                "Other apps still get the firewall and ad blocking.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
         // ---- protection ----
-        SectionCard("Kill switch and DNS") {
+        SectionCard("Kill switch & DNS") {
             Text(
-                "Apps in the tunnel never reach the internet outside it: if the server can't be reached, their traffic stops " +
-                    "instead of leaving unprotected. All DNS lookups go through the tunnel while it is on, so no app's lookups leak.",
+                "Apps in the tunnel never use the internet without it. DNS also goes through the tunnel.",
                 style = MaterialTheme.typography.bodySmall,
             )
             Text(
-                "To keep this also while Aspida restarts, make it the \"Always-on VPN\" and turn on \"Block connections without VPN\".",
+                "Best protection: set Aspida as \"Always-on VPN\" in Android.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             TextButton(onClick = {
@@ -303,14 +301,14 @@ fun VpnScreen(activity: VpnHost) {
                 ) {
                     RadioButton(selected = Store.dnsChoice == c, onClick = null)
                     Spacer(Modifier.size(8.dp))
-                    Text(c.label + if (c == DnsChoice.TUNNEL) " (Cloudflare without one)" else "")
+                    Text(c.label)
                 }
             }
             if (Store.dnsChoice == DnsChoice.CUSTOM) {
                 var text by rememberSaveable { mutableStateOf(Store.customDns) }
                 OutlinedTextField(
                     value = text, onValueChange = { text = it },
-                    label = { Text("IPv4 addresses, separated by commas") },
+                    label = { Text("DNS addresses (IPv4)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
@@ -369,7 +367,7 @@ fun VpnScreen(activity: VpnHost) {
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("Delete \"$n\"?") },
-            text = { Text("The configuration and its keys are removed from this phone.") },
+            text = { Text("It will be removed from this phone.") },
             confirmButton = {
                 TextButton(onClick = {
                     val wasActive = Store.activeConfig == n
@@ -469,7 +467,7 @@ private fun AutoSettings() {
             delay(3000)
         }
     }
-    SwitchRow("On mobile data", "Use the tunnel whenever you're not on Wi-Fi", Store.autoOnMobile) {
+    SwitchRow("Use on mobile data", null, Store.autoOnMobile) {
         Store.autoOnMobile = it
         Control.applyOptions()
         Control.restartIfRunning(ctx)
@@ -477,8 +475,7 @@ private fun AutoSettings() {
     Text("Trusted Wi-Fi networks", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     if (!granted) {
         Text(
-            "To know which Wi-Fi you're on, Android requires the location permission (Aspida doesn't use your location). " +
-                "Without it every Wi-Fi counts as untrusted.",
+            "Android needs the location permission to tell Aspida the Wi-Fi name. Your location is not used.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         TextButton(onClick = {
@@ -487,7 +484,7 @@ private fun AutoSettings() {
     } else {
         if (!hasBackgroundLocation(ctx)) {
             Text(
-                "For switching while Aspida is in the background, set its location permission to \"Allow all the time\".",
+                "Set location to \"Allow all the time\" so this also works in the background.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             TextButton(onClick = {
@@ -524,7 +521,7 @@ private fun AutoSettings() {
         }
     }
     if (Store.trustedWifi.isEmpty()) {
-        Text("None yet: the tunnel is used on every Wi-Fi.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("No trusted Wi-Fi yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

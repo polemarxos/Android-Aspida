@@ -14,10 +14,10 @@ import java.util.concurrent.TimeUnit
 
 /** What a group of lists blocks, as in AdGuard. */
 enum class ListCategory(val label: String, val description: String) {
-    ADS("Ads", "Ad servers in apps, games and websites"),
-    TRACKERS("Trackers", "Analytics and tracking services that follow what you do"),
-    SOCIAL("Social widgets", "Like and share buttons, embedded posts and their tracking"),
-    ANNOYANCES("Annoyances", "Cookie-consent pop-ups, pop-up ads and \"get our app\" banners, where they come from their own servers"),
+    ADS("Ads", "Ads in apps, games and websites"),
+    TRACKERS("Trackers", "Services that follow what you do"),
+    SOCIAL("Social widgets", "Like and share buttons"),
+    ANNOYANCES("Annoyances", "Cookie pop-ups, pop-up ads and app banners"),
 }
 
 /**
@@ -36,36 +36,36 @@ data class BlockList(
 
 object Blocklists {
     val all = listOf(
-        BlockList("adguard-dns", "AdGuard DNS filter", "AdGuard's ad and tracker list made for blocking servers (recommended)",
+        BlockList("adguard-dns", "AdGuard DNS filter", "Ads and trackers (recommended)",
             ListCategory.ADS, true, url = "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt"),
         BlockList("ag-mobile", "AdGuard Mobile Ads", "Ads in mobile apps and games",
             ListCategory.ADS, true, url = "https://filters.adtidy.org/android/filters/11.txt"),
-        BlockList("easylist", "EasyList", "The best-known ad list (its server rules)",
+        BlockList("easylist", "EasyList", "Popular ad list",
             ListCategory.ADS, true, url = "https://easylist.to/easylist/easylist.txt"),
-        BlockList("ag-base", "AdGuard Base", "AdGuard's main ad list (its server rules)",
+        BlockList("ag-base", "AdGuard Base", "More ads",
             ListCategory.ADS, false, url = "https://filters.adtidy.org/android/filters/2.txt"),
 
-        BlockList("easyprivacy", "EasyPrivacy", "Tracking and analytics services",
+        BlockList("easyprivacy", "EasyPrivacy", "Trackers and analytics",
             ListCategory.TRACKERS, true, url = "https://easylist.to/easylist/easyprivacy.txt"),
-        BlockList("ag-tracking", "AdGuard Tracking Protection", "Trackers and analytics, very complete (large)",
+        BlockList("ag-tracking", "AdGuard Tracking Protection", "More trackers (big list)",
             ListCategory.TRACKERS, false, url = "https://filters.adtidy.org/android/filters/3.txt"),
 
-        BlockList("social-widgets", "Social widget servers", "The servers of share buttons and embedded posts (Facebook, X, LinkedIn, Pinterest, AddThis). Also stops \"Log in with Facebook\" on websites.",
+        BlockList("social-widgets", "Share buttons", "Share buttons and embedded posts. Also stops \"Log in with Facebook\" on websites.",
             ListCategory.SOCIAL, false, asset = "social-widgets.txt"),
-        BlockList("ag-social", "AdGuard Social Media", "Social media widgets (its server rules)",
+        BlockList("ag-social", "AdGuard Social Media", "Social media buttons",
             ListCategory.SOCIAL, false, url = "https://filters.adtidy.org/android/filters/4.txt"),
-        BlockList("fanboy-social", "EasyList Fanboy's Social", "Social media widgets (its server rules)",
+        BlockList("fanboy-social", "EasyList Fanboy's Social", "Social media buttons",
             ListCategory.SOCIAL, false, url = "https://easylist.to/easylist/fanboy-social.txt"),
 
-        BlockList("ag-cookies", "AdGuard Cookie Notices", "Cookie-consent pop-up services",
+        BlockList("ag-cookies", "AdGuard Cookie Notices", "Cookie pop-ups",
             ListCategory.ANNOYANCES, false, url = "https://filters.adtidy.org/android/filters/18.txt"),
-        BlockList("fanboy-cookie", "EasyList Cookie List", "Cookie-consent pop-up services",
+        BlockList("fanboy-cookie", "EasyList Cookie List", "Cookie pop-ups",
             ListCategory.ANNOYANCES, false, url = "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt"),
-        BlockList("ag-popups", "AdGuard Popups", "Pop-up and push-notification ad servers",
+        BlockList("ag-popups", "AdGuard Popups", "Pop-up ads",
             ListCategory.ANNOYANCES, false, url = "https://filters.adtidy.org/android/filters/19.txt"),
         BlockList("ag-appbanners", "AdGuard Mobile App Banners", "\"Get our app\" banners",
             ListCategory.ANNOYANCES, false, url = "https://filters.adtidy.org/android/filters/20.txt"),
-        BlockList("fanboy-annoy", "EasyList Fanboy's Annoyance", "Pop-ups, newsletters, chat boxes and other annoyances",
+        BlockList("fanboy-annoy", "EasyList Fanboy's Annoyance", "Pop-ups, newsletters and chat boxes",
             ListCategory.ANNOYANCES, false, url = "https://secure.fanboy.co.nz/fanboy-annoyance.txt"),
     )
 

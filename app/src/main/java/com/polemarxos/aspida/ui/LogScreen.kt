@@ -89,8 +89,8 @@ fun LogScreen(uidFilter: MutableState<Int?>) {
         Row(Modifier.padding(horizontal = 16.dp)) {
             SwitchRow(
                 "Record connections",
-                if (logOn) "Every connection and DNS lookup is listed (kept in memory only, until Aspida stops)."
-                else "Off: nothing is recorded. Blocking works the same; the counters on Home are kept.",
+                if (logOn) "Shows every connection. Kept only until Aspida stops."
+                else "Off. Blocking still works.",
                 logOn,
             ) {
                 Store.logEnabled = it
@@ -122,8 +122,8 @@ fun LogScreen(uidFilter: MutableState<Int?>) {
                 Text(
                     when {
                         entries.isNotEmpty() -> "Nothing matches."
-                        !logOn -> "The log is off. Turn on \"Record connections\" to see what your apps connect to."
-                        else -> "Nothing yet. Turn protection on and the connections of your apps show up here."
+                        !logOn -> "The log is off."
+                        else -> "Nothing yet."
                     },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

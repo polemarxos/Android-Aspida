@@ -112,10 +112,10 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
             SwitchRow(
                 "WireGuard tunnel",
                 when {
-                    !hasConfigs -> "Add a server in the VPN tab first"
-                    tunnelMode == TunnelMode.AUTO -> "Automatic with \"$configName\" (on untrusted networks)"
-                    tunnelMode == TunnelMode.ALWAYS -> "Always on with \"$configName\""
-                    else -> "Off: the firewall and ad blocker work without a tunnel"
+                    !hasConfigs -> "Add a server first"
+                    tunnelMode == TunnelMode.AUTO -> "Auto · $configName"
+                    tunnelMode == TunnelMode.ALWAYS -> "Always · $configName"
+                    else -> "Off"
                 },
                 checked = tunnelMode != TunnelMode.OFF && hasConfigs,
                 enabled = hasConfigs,
@@ -125,7 +125,7 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
                 Control.restartIfRunning(ctx)
             }
             TextButton(onClick = { onTab(Tab.VPN) }) { Text(if (hasConfigs) "VPN settings" else "Add a WireGuard server") }
-            SwitchRow("Ad blocking", "Ads and trackers in apps and browsers", Store.adBlock) {
+            SwitchRow("Ad blocking", "In all apps and browsers", Store.adBlock) {
                 Store.adBlock = it
                 Control.applyOptions()
             }

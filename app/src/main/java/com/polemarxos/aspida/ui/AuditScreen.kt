@@ -130,7 +130,7 @@ fun AuditScreen() {
                     }
                 }
                 progress?.let { (done, total) ->
-                    Text("Looking for trackers in the apps' code… $done of $total", style = MaterialTheme.typography.bodySmall)
+                    Text("Scanning apps… $done of $total", style = MaterialTheme.typography.bodySmall)
                     LinearProgressIndicator(progress = { if (total == 0) 0f else done.toFloat() / total }, modifier = Modifier.fillMaxWidth())
                 }
                 if (!canReadOps) OpsPermissionCard()
@@ -173,8 +173,7 @@ private fun OpsPermissionCard() {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Last use of camera, microphone and location", fontWeight = FontWeight.SemiBold)
             Text(
-                "Android keeps this history but lets an app read it only after a one-time permission given from a computer " +
-                    "(USB debugging on, then this command):",
+                "To see this, run this once from a computer (with USB debugging on):",
                 style = MaterialTheme.typography.bodySmall,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -186,7 +185,7 @@ private fun OpsPermissionCard() {
                     Toast.makeText(ctx, "Copied", Toast.LENGTH_SHORT).show()
                 }) { Icon(Icons.Default.ContentCopy, "Copy the command") }
             }
-            Text("Permissions and trackers are shown without it.", style = MaterialTheme.typography.bodySmall)
+            Text("Everything else works without it.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -260,7 +259,7 @@ private fun AuditDetail(a: AppAudit, use: LastUse?, canReadOps: Boolean) {
 
         Text("Last used", style = MaterialTheme.typography.titleMedium)
         if (!canReadOps) {
-            Text("Needs the one-time permission described at the top of the list.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Needs the one-time permission (see the top of the list).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             val u = use ?: LastUse()
             for ((label, t, key) in listOf(Triple("Camera", u.camera, "camera"), Triple("Microphone", u.mic, "audio"), Triple("Location", u.location, "location"))) {
@@ -274,7 +273,7 @@ private fun AuditDetail(a: AppAudit, use: LastUse?, canReadOps: Boolean) {
         when {
             t == null -> Text("Not scanned yet.")
             a.scanError != null -> Text("Could not read the app: ${a.scanError}", color = MaterialTheme.colorScheme.error)
-            t.isEmpty() -> Text("No known tracker library found in the app's code.")
+            t.isEmpty() -> Text("No known trackers found.")
             else -> for (tr in t) {
                 Row {
                     Text("• ${tr.name}", Modifier.weight(1f), color = Danger)
@@ -283,7 +282,7 @@ private fun AuditDetail(a: AppAudit, use: LastUse?, canReadOps: Boolean) {
             }
         }
         Text(
-            "Found by the names of the libraries in the app's code. Code that was renamed (obfuscated) can hide a tracker, and finding one doesn't prove it is used.",
+            "Found in the app's code. Trackers with renamed code can't be found.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 

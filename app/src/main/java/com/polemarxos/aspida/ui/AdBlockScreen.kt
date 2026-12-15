@@ -115,8 +115,7 @@ fun AdBlockScreen() {
                         Text("Private DNS is set to $name", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onErrorContainer)
                     }
                     Text(
-                        "Android then sends name lookups encrypted around Aspida, so ads can only be blocked by their HTTPS server name. " +
-                            "Set Private DNS to Off (Settings → Connections / Network → Private DNS).",
+                        "Ad blocking works less well with it. Turn Private DNS off in Android's settings.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer,
                     )
                     TextButton(onClick = {
@@ -127,7 +126,7 @@ fun AdBlockScreen() {
         }
 
         SectionCard {
-            SwitchRow("Ad blocking", "${NumberFormat.getIntegerInstance().format(total)} servers blocked by the chosen lists", adBlock) {
+            SwitchRow("Ad blocking", "${NumberFormat.getIntegerInstance().format(total)} blocked servers", adBlock) {
                 Store.adBlock = it; Control.applyOptions()
             }
         }
@@ -144,32 +143,27 @@ fun AdBlockScreen() {
             }
             for (e in errors) Text(e, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             SwitchRow("Update every week", null, Store.autoUpdateLists) { Store.autoUpdateLists = it }
-            Text(
-                "Aspida blocks whole servers by name, for every app. Browser lists also hide parts of pages; " +
-                    "those rules can't apply here, so the counts show only the rules Aspida uses.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
 
-        SectionCard("HTTPS and QUIC") {
+        SectionCard("More blocking") {
             SwitchRow(
                 "Block HTTPS ad servers",
-                "Also stops encrypted connections to listed servers, by the server name every HTTPS connection announces. Catches apps that look names up on their own.",
+                "Also blocks ads in encrypted connections",
                 Store.sniBlock, enabled = adBlock,
             ) { Store.sniBlock = it; Control.applyOptions() }
             SwitchRow(
                 "Block QUIC",
-                "Makes apps use normal HTTPS, where ad servers can be recognised. Recommended.",
+                "Helps block more ads (recommended)",
                 Store.blockQuic,
             ) { Store.blockQuic = it; Control.applyOptions() }
         }
 
         DomainList(
-            "My blocked domains", "Blocked with all their subdomains",
+            "My blocked domains", "Always blocked",
             Store.blockedDomains, onAdd = { Store.blockedDomains = Store.blockedDomains + it; reload() },
         ) { Store.blockedDomains = Store.blockedDomains - it; reload() }
         DomainList(
-            "Always allowed", "Never blocked, even if a list has them (fixes a broken app or site)",
+            "Always allowed", "Never blocked. Use it if an app or site stops working.",
             Store.allowedDomains, onAdd = { Store.allowedDomains = Store.allowedDomains + it; reload() },
         ) { Store.allowedDomains = Store.allowedDomains - it; reload() }
 
@@ -221,9 +215,9 @@ private fun ListRow(l: BlockList, enabled: Boolean, onChange: (Boolean) -> Unit)
             Text(l.name, style = MaterialTheme.typography.bodyLarge)
             Text(l.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val info = when {
-                l.asset != null -> if (count > 0) "${NumberFormat.getIntegerInstance().format(count)} servers · comes with Aspida" else "Comes with Aspida"
+                l.asset != null -> if (count > 0) "${NumberFormat.getIntegerInstance().format(count)} servers · built in" else "Built in"
                 time > 0 -> "${NumberFormat.getIntegerInstance().format(count)} servers · updated ${timeAgo(time)}"
-                else -> "Downloaded when switched on"
+                else -> "Downloads when turned on"
             }
             Text(info, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
