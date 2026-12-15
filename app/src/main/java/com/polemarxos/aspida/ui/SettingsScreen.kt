@@ -46,10 +46,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.polemarxos.aspida.BuildConfig
 import com.polemarxos.aspida.engine.Blocklists
+import com.polemarxos.aspida.engine.DebugInfo
 import com.polemarxos.aspida.engine.StatsStore
 import com.polemarxos.aspida.engine.Store
 import com.polemarxos.aspida.update.Updater
@@ -66,6 +68,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     var listErrors by remember { mutableStateOf<List<String>>(emptyList()) }
     var listDone by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
+    var debugText by remember { mutableStateOf<String?>(null) }
 
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -188,10 +191,35 @@ fun SettingsScreen(onBack: () -> Unit) {
             TextButton(onClick = {
                 ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/${Updater.REPO}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }) { Text("github.com/${Updater.REPO}") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Debug log", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "If something is slow or doesn't work, copy this and send it to the developer",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = { copyDebugLog(ctx) }) { Icon(Icons.Default.ContentCopy, "Copy debug log") }
+            }
+            TextButton(onClick = { debugText = DebugInfo.collect(ctx) }) { Text("Show debug log") }
         }
     }
 
     update?.let { u -> UpdateDialog(u) { update = null } }
+    debugText?.let { text ->
+        AlertDialog(
+            onDismissRequest = { debugText = null },
+            title = { Text("Debug log") },
+            text = {
+                Text(
+                    text, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
+            confirmButton = { TextButton(onClick = { copyDebugLog(ctx, text) }) { Text("Copy") } },
+            dismissButton = { TextButton(onClick = { debugText = null }) { Text("Close") } },
+        )
+    }
     if (confirmReset) {
         AlertDialog(
             onDismissRequest = { confirmReset = false },
@@ -201,6 +229,11 @@ fun SettingsScreen(onBack: () -> Unit) {
             dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
         )
     }
+}
+
+private fun copyDebugLog(ctx: Context, text: String = DebugInfo.collect(ctx)) {
+    ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Aspida debug log", text))
+    Toast.makeText(ctx, "Debug log copied", Toast.LENGTH_SHORT).show()
 }
 
 /** Xiaomi's Autostart list (HyperOS / MIUI); falls back to the app's settings page. */

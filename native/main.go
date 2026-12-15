@@ -112,3 +112,6 @@ func aspidaIsBlocked(name *C.char) C.int {
 	}
 	return 0
 }
+
+//export aspidaDiagnostics
+func aspidaDiagnostics() *C.char { return cstr(engine.Diagnostics()) }

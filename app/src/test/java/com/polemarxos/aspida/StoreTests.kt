@@ -63,4 +63,14 @@ class StoreTests {
         Store.deleteConfig("Athens")
         assertTrue(Store.activeConfig in listOf("home", "Home 2"))
     }
+
+    @Test
+    fun debugLogHasNoSecrets() {
+        Store.saveConfig("Home", conf("home.example.org:51820"))
+        val log = com.polemarxos.aspida.engine.DebugInfo.collect(ApplicationProvider.getApplicationContext())
+        assertTrue(log, log.contains("[Tunnel]") && log.contains("endpoint home.example.org") && log.contains("[Engine]"))
+        for (secret in listOf("yAnz5TF", "xTIBA5r", "PrivateKey", "PublicKey")) {
+            assertTrue("debug log shows $secret", !log.contains(secret))
+        }
+    }
 }

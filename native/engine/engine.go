@@ -129,8 +129,9 @@ type flow struct {
 
 	// QUIC: the first datagrams are held until the server name is known, so a blocked server
 	// never gets the request.
-	quic     *quicHello
-	quicHeld [][]byte
+	quic      *quicHello
+	quicHeld  [][]byte
+	quicStart time.Time
 }
 
 // feedHello adds a TCP segment to the ClientHello being collected. done means no more
@@ -174,19 +175,21 @@ type natEntry struct {
 
 // Engine is one running VPN session.
 type Engine struct {
-	tun     *os.File
-	tunMu   sync.Mutex
-	direct  *directSink // apps not in the tunnel, or every app without one
-	wg      *wgSink
-	v6      bool
-	closed  atomic.Bool
-	done    chan struct{}
-	flowsMu sync.Mutex
-	flows   map[flowKey]*flow
-	namesMu sync.Mutex
-	names   map[netip.Addr]string
-	natMu   sync.Mutex
-	nat     map[natKey]natEntry
+	mtu       int
+	startedAt time.Time
+	tun       *os.File
+	tunMu     sync.Mutex
+	direct    *directSink // apps not in the tunnel, or every app without one
+	wg        *wgSink
+	v6        bool
+	closed    atomic.Bool
+	done      chan struct{}
+	flowsMu   sync.Mutex
+	flows     map[flowKey]*flow
+	namesMu   sync.Mutex
+	names     map[netip.Addr]string
+	natMu     sync.Mutex
+	nat       map[natKey]natEntry
 }
 
 // Start runs the engine on a VPN interface. wgConfig is a WireGuard UAPI configuration;
@@ -213,6 +216,7 @@ func Start(fd, mtu int, wgConfig string, v6 bool) error {
 	if mtu <= 0 {
 		mtu = 1500
 	}
+	e.mtu, e.startedAt = mtu, time.Now()
 	d, err := newDirectSink(e, mtu)
 	if err != nil {
 		e.tun.Close()
@@ -406,7 +410,9 @@ func (e *Engine) writeTun(pkt []byte) {
 		return
 	}
 	e.tunMu.Lock()
-	_, _ = e.tun.Write(pkt)
+	if _, err := e.tun.Write(pkt); err != nil {
+		diag.tunWriteErrors.Add(1)
+	}
 	e.tunMu.Unlock()
 }
 
@@ -451,11 +457,13 @@ func kindOf(proto int) string {
 
 // outbound handles a packet from an app.
 func (e *Engine) outbound(pkt []byte) {
+	diag.pktsFromApps.Add(1)
 	p, ok := parsePacket(pkt)
 	if !ok {
 		return
 	}
 	if p.ver == 6 && !e.v6 {
+		diag.v6Refused.Add(1)
 		// No IPv6 in the tunnel: refuse quickly so apps use IPv4 (and nothing leaks).
 		// QUIC and other UDP get "unreachable" so browsers don't wait for an answer over IPv6.
 		if p.l4Len > 0 {
@@ -521,6 +529,8 @@ func (e *Engine) outbound(pkt []byte) {
 	if p.proto == protoUDP && p.dport == 443 && !f.sniDone {
 		if f.quic == nil {
 			f.quic = &quicHello{}
+			f.quicStart = time.Now()
+			diag.quicChecked.Add(1)
 		}
 		sni, done := f.quic.feed(p.payload)
 		if !done {
@@ -529,6 +539,14 @@ func (e *Engine) outbound(pkt []byte) {
 		}
 		f.sniDone = true
 		f.quic = nil
+		if len(f.quicHeld) > 0 {
+			diag.quicHold.add(time.Since(f.quicStart).Milliseconds())
+		}
+		if sni != "" {
+			diag.quicNamed.Add(1)
+		} else {
+			diag.quicNoName.Add(1)
+		}
 		held := f.quicHeld
 		f.quicHeld = nil
 		if sni != "" {
@@ -536,6 +554,7 @@ func (e *Engine) outbound(pkt []byte) {
 			o := opts.Load()
 			if o.AdBlock && o.SNI && blocklist.Load().Blocked(sni) {
 				f.blocked = ActSNI
+				diag.quicBlocked.Add(1)
 				Log.add(Event{UID: f.uid, Kind: "udp", Host: sni, Addr: p.dst.String(), Port: int(p.dport), Act: ActSNI})
 				e.refuse(&p, f)
 				return
@@ -558,6 +577,7 @@ func (e *Engine) outbound(pkt []byte) {
 func (e *Engine) refuse(p *packet, f *flow) {
 	if p.proto == protoUDP {
 		if r := buildUnreachable(p); r != nil {
+			diag.unreachableSent.Add(1)
 			e.writeTun(r)
 		}
 		return
@@ -565,6 +585,7 @@ func (e *Engine) refuse(p *packet, f *flow) {
 	if p.proto != protoTCP || p.tcpFlags&tcpRST != 0 {
 		return
 	}
+	diag.resetsSent.Add(1)
 	e.writeTun(buildRSTReply(p))
 	if f != nil {
 		e.send(f.tunnel, buildRSTForward(p))
@@ -601,6 +622,13 @@ func (e *Engine) dnsQuery(p *packet, pkt []byte) {
 		e.writeTun(buildUDP(p.dstAP(), p.srcAP(), nxdomainResponse(p.payload, q)))
 		return
 	}
+	if q.qtype == dnsTypeAAAA && !e.v6 {
+		// No IPv6 here: no IPv6 addresses either, so apps connect over IPv4 straight away
+		// instead of trying IPv6 first.
+		diag.aaaaSkipped.Add(1)
+		e.writeTun(buildUDP(p.dstAP(), p.srcAP(), noAnswerResponse(p.payload, q)))
+		return
+	}
 	uid := lookupUID(p)
 	act := ActAllowed
 	if uid%100000 >= 10000 && fwBlocked(uid) {
@@ -614,6 +642,7 @@ func (e *Engine) dnsQuery(p *packet, pkt []byte) {
 		e.writeTun(buildUDP(p.dstAP(), p.srcAP(), resp))
 		return
 	}
+	dnsSent(p.srcAP(), p.payload, q.name)
 	e.natOut(p, pkt)
 	e.send(true, pkt) // all DNS goes through the tunnel when there is one
 }
@@ -636,6 +665,7 @@ func (e *Engine) safely(f func()) {
 	defer func() {
 		if r := recover(); r != nil {
 			lastPanic.Store(fmt.Sprint(r))
+			diag.problem("crash: %v", r)
 		}
 	}()
 	f()
@@ -650,10 +680,12 @@ func (e *Engine) toTun(pkt []byte) {
 			lastPanic.Store(fmt.Sprint(r))
 		}
 	}()
+	diag.pktsToApps.Add(1)
 	p, ok := parsePacket(pkt)
 	if ok && (p.proto == protoTCP || p.proto == protoUDP) && p.l4Len > 0 {
 		if p.sport == 53 {
 			if p.proto == protoUDP {
+				dnsReceived(p.dstAP(), p.payload)
 				if name, addrs := dnsAnswers(p.payload); name != "" {
 					for _, a := range addrs {
 						e.rememberName(a, name)
@@ -719,5 +751,14 @@ func (e *Engine) sweeper() {
 			}
 		}
 		e.natMu.Unlock()
+		dnsSweep()
 	}
+}
+
+// nameOrAddr is "name (address)" when the name is known, for the debug log.
+func (e *Engine) nameOrAddr(a netip.AddrPort) string {
+	if n := e.nameOf(a.Addr()); n != "" {
+		return safeHost(n) + " (" + a.String() + ")"
+	}
+	return a.String()
 }

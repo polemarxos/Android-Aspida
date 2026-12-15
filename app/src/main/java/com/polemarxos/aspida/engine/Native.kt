@@ -39,6 +39,8 @@ object Native {
     @JvmStatic external fun restoreStats(json: String): Boolean
     @JvmStatic external fun wgStatus(): String
     @JvmStatic external fun isBlocked(name: String): Boolean
+    /** Timings and counters for the debug log (JSON). */
+    @JvmStatic external fun diagnostics(): String
 
     fun ensureLoaded(): Boolean = loaded
 

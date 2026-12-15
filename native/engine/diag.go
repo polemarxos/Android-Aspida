@@ -1,0 +1,176 @@
+package engine
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/netip"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// Diagnostics for the "Debug log" in Settings → About: timings and counters that show where
+// a slow or failing connection gets stuck. Only numbers and recent problems are kept, in memory.
+
+type timing struct {
+	n, sum, max, slow atomic.Int64 // milliseconds; slow = over the limit
+	limit             int64
+}
+
+func (t *timing) add(ms int64) {
+	t.n.Add(1)
+	t.sum.Add(ms)
+	for {
+		m := t.max.Load()
+		if ms <= m || t.max.CompareAndSwap(m, ms) {
+			break
+		}
+	}
+	if ms > t.limit {
+		t.slow.Add(1)
+	}
+}
+
+func (t *timing) report() map[string]int64 {
+	n := t.n.Load()
+	r := map[string]int64{"count": n, "max_ms": t.max.Load(), fmt.Sprintf("over_%dms", t.limit): t.slow.Load()}
+	if n > 0 {
+		r["avg_ms"] = t.sum.Load() / n
+	}
+	return r
+}
+
+type diagStats struct {
+	started time.Time
+
+	pktsFromApps, pktsToApps atomic.Int64
+	tunWriteErrors           atomic.Int64
+
+	dnsForwarded, dnsAnswered, dnsLost atomic.Int64
+	aaaaSkipped                        atomic.Int64
+	dnsTime                            timing
+
+	tcpDials, tcpDialFailed, udpDialFailed atomic.Int64
+	tcpDialTime                            timing
+
+	quicChecked, quicNamed, quicNoName, quicBlocked atomic.Int64
+	quicHold                                        timing
+
+	v6Refused, unreachableSent, resetsSent atomic.Int64
+	wgHandshakes, wgRetries                atomic.Int64
+
+	errMu  sync.Mutex
+	errors []string // the last problems, newest last
+}
+
+var diag = newDiag()
+
+func newDiag() *diagStats {
+	d := &diagStats{started: time.Now()}
+	d.dnsTime.limit = 1000
+	d.tcpDialTime.limit = 3000
+	d.quicHold.limit = 300
+	return d
+}
+
+func (d *diagStats) problem(format string, a ...any) {
+	d.errMu.Lock()
+	defer d.errMu.Unlock()
+	d.errors = append(d.errors, time.Now().Format("15:04:05 ")+fmt.Sprintf(format, a...))
+	if len(d.errors) > 15 {
+		d.errors = d.errors[len(d.errors)-15:]
+	}
+}
+
+// DNS answer times: a query forwarded to the real server is remembered until its answer.
+type dnsWaitKey struct {
+	client netip.AddrPort
+	id     uint16
+}
+
+var (
+	dnsWaitMu sync.Mutex
+	dnsWait   = map[dnsWaitKey]dnsWaiting{}
+)
+
+type dnsWaiting struct {
+	at   time.Time
+	name string
+}
+
+func dnsSent(client netip.AddrPort, msg []byte, name string) {
+	if len(msg) < 2 {
+		return
+	}
+	diag.dnsForwarded.Add(1)
+	dnsWaitMu.Lock()
+	if len(dnsWait) < 4096 {
+		dnsWait[dnsWaitKey{client, uint16(msg[0])<<8 | uint16(msg[1])}] = dnsWaiting{time.Now(), name}
+	}
+	dnsWaitMu.Unlock()
+}
+
+func dnsReceived(client netip.AddrPort, msg []byte) {
+	if len(msg) < 2 {
+		return
+	}
+	k := dnsWaitKey{client, uint16(msg[0])<<8 | uint16(msg[1])}
+	dnsWaitMu.Lock()
+	t, ok := dnsWait[k]
+	delete(dnsWait, k)
+	dnsWaitMu.Unlock()
+	if ok {
+		diag.dnsAnswered.Add(1)
+		diag.dnsTime.add(time.Since(t.at).Milliseconds())
+	}
+}
+
+// dnsSweep counts queries that got no answer within 5 seconds.
+func dnsSweep() {
+	dnsWaitMu.Lock()
+	defer dnsWaitMu.Unlock()
+	for k, t := range dnsWait {
+		if time.Since(t.at) > 5*time.Second {
+			delete(dnsWait, k)
+			diag.dnsLost.Add(1)
+			diag.problem("DNS: no answer for %s", safeHost(t.name))
+		}
+	}
+}
+
+// Diagnostics returns the debug information as JSON.
+func Diagnostics() string {
+	mu.Lock()
+	e := current
+	mu.Unlock()
+	d := diag
+	r := map[string]any{
+		"engine_running": e != nil,
+		"counting_since": d.started.Format("15:04:05"),
+		"packets":        map[string]int64{"from_apps": d.pktsFromApps.Load(), "to_apps": d.pktsToApps.Load(), "tun_write_errors": d.tunWriteErrors.Load()},
+		"dns":            map[string]any{"forwarded": d.dnsForwarded.Load(), "answered": d.dnsAnswered.Load(), "no_answer_5s": d.dnsLost.Load(), "ipv6_lookups_skipped": d.aaaaSkipped.Load(), "answer_time": d.dnsTime.report(), "upstream": upstreamDNS().String()},
+		"direct_tcp":     map[string]any{"dials": d.tcpDials.Load(), "failed": d.tcpDialFailed.Load(), "connect_time": d.tcpDialTime.report()},
+		"direct_udp":     map[string]int64{"dial_failed": d.udpDialFailed.Load()},
+		"quic":           map[string]any{"checked": d.quicChecked.Load(), "name_found": d.quicNamed.Load(), "no_name": d.quicNoName.Load(), "blocked": d.quicBlocked.Load(), "hold_time": d.quicHold.report()},
+		"refused":        map[string]int64{"ipv6_no_route": d.v6Refused.Load(), "udp_unreachable": d.unreachableSent.Load(), "tcp_reset": d.resetsSent.Load()},
+		"options":        opts.Load(),
+		"tunnel":         json.RawMessage(WGStatus()),
+	}
+	if v, ok := lastPanic.Load().(string); ok && v != "" {
+		r["last_crash"] = v
+	}
+	if e != nil {
+		e.flowsMu.Lock()
+		n := len(e.flows)
+		e.flowsMu.Unlock()
+		r["open_connections"] = n
+		r["ipv6"] = e.v6
+		r["mtu"] = e.mtu
+		r["engine_started"] = e.startedAt.Format("15:04:05")
+	}
+	d.errMu.Lock()
+	r["recent_problems"] = append([]string{}, d.errors...)
+	d.errMu.Unlock()
+	b, _ := json.MarshalIndent(r, "", "  ")
+	return string(b)
+}

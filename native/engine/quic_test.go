@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -176,5 +177,8 @@ func TestNoIPv6Refused(t *testing.T) {
 	p, ok := parsePacket(got)
 	if !ok || p.ver != 6 || p.proto != protoICMPv6 || p.dst != src.Addr() {
 		t.Fatalf("no ICMPv6 unreachable: %x", got)
+	}
+	if strings.Contains(Diagnostics(), `"ipv6_no_route": 0`) {
+		t.Fatalf("not counted: %s", Diagnostics())
 	}
 }

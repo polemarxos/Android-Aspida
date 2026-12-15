@@ -1,5 +1,10 @@
 # Changes
 
+## 1.3.7
+- **Debug log** in Settings → About, with a copy button: settings, network, WireGuard handshakes, DNS and connection times, and the last times the VPN was rebuilt and why. No keys and no list of visited sites.
+- **WireGuard reconnects less:** a short hop to mobile data and back (like Xiaomi's dual acceleration) no longer rebuilds the VPN, and automatic mode no longer flips the tunnel when the phone briefly doesn't report the Wi-Fi name.
+- **Faster without IPv6:** when the network or the server has no IPv6, apps get only IPv4 addresses, so they don't try IPv6 first.
+
 ## 1.3.6
 - **Faster loading when IPv6 isn't available** (for example a VPN server without IPv6): browsers trying QUIC over IPv6 are now told "no" at once and switch to IPv4, instead of waiting.
 

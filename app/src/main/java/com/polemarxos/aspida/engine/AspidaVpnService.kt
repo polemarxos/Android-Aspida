@@ -63,6 +63,23 @@ class AspidaVpnService : VpnService() {
             _state.value = s
         }
 
+        /** For the debug log. */
+        @Volatile var debugStarts = 0
+        @Volatile var debugNetworkRestarts = 0
+        @Volatile var debugLastStart = 0L
+        @Volatile var debugMtu = 0
+        @Volatile var debugIpv6 = false
+        @Volatile var debugNetworkIpv6 = false
+        private val history = ArrayDeque<String>()
+
+        /** The last times the VPN was built and why, newest last. */
+        fun debugHistory(): List<String> = synchronized(history) { history.toList() }
+
+        internal fun note(what: String) = synchronized(history) {
+            history.addLast(java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + " " + what)
+            while (history.size > 20) history.removeFirst()
+        }
+
         fun createChannel(ctx: Context) {
             val ch = NotificationChannel(CHANNEL, "Protection status", NotificationManager.IMPORTANCE_LOW)
             ch.setShowBadge(false)
@@ -92,6 +109,7 @@ class AspidaVpnService : VpnService() {
         // Started by us, by "Always-on VPN" or after being killed: (re)build the VPN.
         Store.enabled = true
         goForeground(notification("Starting…", null))
+        note(if (intent == null) "started again by Android" else "started (turned on or a setting changed)")
         scope.launch { startLock.withLock { startVpn() } }
         return START_STICKY
     }
@@ -146,7 +164,13 @@ class AspidaVpnService : VpnService() {
 
             val pfd = b.establish() ?: throw IllegalStateException("Aspida is no longer allowed to be the VPN; start it again")
             val fd = pfd.detachFd()
-            val err = Native.start(fd, mtu, uapi, tunnel?.hasIpv6 ?: true)
+            // IPv6 only where it can really be used: otherwise apps would try it first and wait.
+            val ipv6 = tunnel?.hasIpv6 ?: networkIpv6
+            debugStarts++
+            debugLastStart = System.currentTimeMillis()
+            debugMtu = mtu
+            debugIpv6 = ipv6
+            val err = Native.start(fd, mtu, uapi, ipv6)
             if (err.isNotEmpty()) throw IllegalStateException(err)
 
             _state.value = VpnState.On(if (tunnel != null) tunnelName else null)
@@ -202,8 +226,10 @@ class AspidaVpnService : VpnService() {
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
             Native.setWifi(wifi)
             Tunnel.onWifi = wifi
-            Tunnel.ssid = if (!wifi) null else
-                Tunnel.cleanSsid((caps.transportInfo as? WifiInfo)?.ssid) ?: legacySsid()
+            // Some updates come without the Wi-Fi name: keep the one we know for this network,
+            // or automatic mode would switch the tunnel on and off.
+            val name = if (!wifi) null else Tunnel.cleanSsid((caps.transportInfo as? WifiInfo)?.ssid) ?: legacySsid()
+            Tunnel.ssid = if (wifi && name == null && network == underlying) Tunnel.ssid else name
             if (networkSwitch.update(network.networkHandle)) {
                 // Moved to another network: rebuild the VPN so nothing stays tied to the old one
                 // (the WireGuard server's address is looked up again, all apps reconnect at once).
@@ -250,11 +276,17 @@ class AspidaVpnService : VpnService() {
         val caps = net?.let { cm.getNetworkCapabilities(it) } ?: return
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
         networkSwitch.start(net.networkHandle)
+        builtOn = net.networkHandle
+        networkIpv6 = hasIpv6(cm.getLinkProperties(net))
+        debugNetworkIpv6 = networkIpv6
         val wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
         Tunnel.onWifi = wifi
         Native.setWifi(wifi)
         Tunnel.ssid = if (wifi) Tunnel.cleanSsid((caps.transportInfo as? WifiInfo)?.ssid) ?: legacySsid() else null
     }
+
+    @Volatile private var networkIpv6 = false
+    @Volatile private var builtOn: Long? = null
 
     private val networkSwitch = NetworkSwitch()
     private var underlying: Network? = null
@@ -264,8 +296,19 @@ class AspidaVpnService : VpnService() {
     private fun restartForNewNetwork() {
         switchJob?.cancel()
         switchJob = scope.launch {
-            delay(2000)
-            if (_state.value is VpnState.On) startLock.withLock { startVpn() }
+            delay(3000)
+            if (_state.value !is VpnState.On) return@launch
+            // Back on the network the VPN was built on (a short hop to mobile data and back,
+            // as Xiaomi's "dual acceleration" does): nothing to rebuild.
+            val now = getSystemService(ConnectivityManager::class.java).activeNetwork?.networkHandle
+            if (now != null && now == builtOn) {
+                networkSwitch.start(now)
+                note("network hop ignored (back on the same network)")
+                return@launch
+            }
+            debugNetworkRestarts++
+            note("rebuilt: moved to another network")
+            startLock.withLock { startVpn() }
         }
     }
 
@@ -273,6 +316,7 @@ class AspidaVpnService : VpnService() {
     private fun checkTunnelChoice() {
         val st = _state.value as? VpnState.On ?: return
         if ((st.tunnel != null) != Tunnel.wanted()) {
+            note("rebuilt: tunnel ${if (Tunnel.wanted()) "on" else "off"} (automatic mode)")
             scope.launch { startLock.withLock { startVpn() } }
         }
     }
@@ -381,4 +425,15 @@ class AspidaVpnService : VpnService() {
         val text = "${t.adsBlocked} ads · ${t.fwBlocked} connections blocked · ${formatBytes(t.up + t.down)}"
         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification(title, text))
     }
+}
+
+/** Whether a network can reach the internet over IPv6: a public IPv6 address and an IPv6 default route. */
+fun hasIpv6(lp: android.net.LinkProperties?): Boolean {
+    if (lp == null) return false
+    val addr = lp.linkAddresses.any {
+        val a = it.address
+        a is java.net.Inet6Address && !a.isLinkLocalAddress && !a.isLoopbackAddress && (a.address[0].toInt() and 0xfe) != 0xfc
+    }
+    val route = lp.routes.any { it.isDefaultRoute && it.destination.address is java.net.Inet6Address }
+    return addr && route
 }

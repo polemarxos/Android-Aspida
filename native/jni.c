@@ -179,3 +179,9 @@ Java_com_polemarxos_aspida_engine_Native_isBlocked(JNIEnv *env, jclass c, jstrin
     UNUTF(name, s);
     return r ? JNI_TRUE : JNI_FALSE;
 }
+
+JNIEXPORT jstring JNICALL
+Java_com_polemarxos_aspida_engine_Native_diagnostics(JNIEnv *env, jclass c) {
+    (void)c;
+    return take_string(env, aspidaDiagnostics());
+}

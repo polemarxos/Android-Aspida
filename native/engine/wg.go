@@ -36,10 +36,19 @@ func newWGSink(e *Engine, mtu int, uapi string) (*wgSink, error) {
 		mtu:    mtu,
 	}
 	logger := &device.Logger{
-		Verbosef: device.DiscardLogf,
+		Verbosef: func(format string, args ...any) {
+			switch {
+			case strings.Contains(format, "Received handshake response"):
+				diag.wgHandshakes.Add(1)
+			case strings.Contains(format, "did not complete"):
+				diag.wgRetries.Add(1)
+				diag.problem("WireGuard: "+format, args...)
+			}
+		},
 		Errorf: func(format string, args ...any) {
 			msg := fmt.Sprintf(format, args...)
 			s.lastErr.Store(&msg)
+			diag.problem("WireGuard error: %s", msg)
 		},
 	}
 	s.events <- tun.EventUp

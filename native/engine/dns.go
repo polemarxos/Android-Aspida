@@ -177,11 +177,16 @@ func dnsAnswers(msg []byte) (string, []netip.Addr) {
 }
 
 // nxdomainResponse answers "no such name".
-func nxdomainResponse(query []byte, q dnsQuestion) []byte {
+func nxdomainResponse(query []byte, q dnsQuestion) []byte { return rcodeResponse(query, q, 3) }
+
+// noAnswerResponse answers "the name exists but has no record of this type".
+func noAnswerResponse(query []byte, q dnsQuestion) []byte { return rcodeResponse(query, q, 0) }
+
+func rcodeResponse(query []byte, q dnsQuestion, rcode byte) []byte {
 	resp := make([]byte, q.qEnd)
 	copy(resp, query[:q.qEnd])
 	resp[2] = 0x80 | (query[2] & 0x79)
-	resp[3] = 0x80 | 3
+	resp[3] = 0x80 | rcode
 	binary.BigEndian.PutUint16(resp[4:6], 1)
 	for i := 6; i < 12; i++ {
 		resp[i] = 0

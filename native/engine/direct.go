@@ -114,10 +114,19 @@ func addrPort(a tcpip.Address, port uint16) netip.AddrPort {
 func (d *directSink) handleTCP(r *tcp.ForwarderRequest) {
 	id := r.ID()
 	dst := addrPort(id.LocalAddress, id.LocalPort)
+	start := time.Now()
 	out, err := net.DialTimeout("tcp", dst.String(), 15*time.Second)
+	ms := time.Since(start).Milliseconds()
+	diag.tcpDials.Add(1)
 	if err != nil {
+		diag.tcpDialFailed.Add(1)
+		diag.problem("TCP to %s failed after %d ms: %v", d.e.nameOrAddr(dst), ms, err)
 		r.Complete(true)
 		return
+	}
+	diag.tcpDialTime.add(ms)
+	if ms > 3000 {
+		diag.problem("TCP to %s took %d ms", d.e.nameOrAddr(dst), ms)
 	}
 	var wq waiter.Queue
 	ep, terr := r.CreateEndpoint(&wq)
@@ -177,6 +186,8 @@ func (d *directSink) handleUDP(r *udp.ForwarderRequest) {
 func relayUDP(in *gonet.UDPConn, dst netip.AddrPort) {
 	out, err := net.DialUDP("udp", nil, net.UDPAddrFromAddrPort(dst))
 	if err != nil {
+		diag.udpDialFailed.Add(1)
+		diag.problem("UDP to %s failed: %v", dst, err)
 		in.Close()
 		return
 	}

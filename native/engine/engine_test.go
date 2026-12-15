@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -491,6 +492,13 @@ func TestDirectMode(t *testing.T) {
 	}
 	qc.Close()
 
+	// Without IPv6, IPv6 lookups get an empty answer at once.
+	uc.Write(dnsQueryMsg(9, "news.example.com", dnsTypeAAAA))
+	uc.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if n, err = uc.Read(buf); err != nil || buf[3]&0x0f != 0 || binary.BigEndian.Uint16(buf[6:8]) != 0 {
+		t.Fatalf("AAAA without IPv6: %x %v", buf[:n], err)
+	}
+
 	// Firefox's signal: no such name, so Firefox keeps using the phone's (filtered) DNS.
 	uc.Write(dnsQueryMsg(8, firefoxCanary, dnsTypeA))
 	uc.SetReadDeadline(time.Now().Add(3 * time.Second))
@@ -584,6 +592,19 @@ func TestDirectDNSForward(t *testing.T) {
 	if err != nil || len(addrs) == 0 || addrs[0] != "93.184.216.34" {
 		t.Fatalf("lookup through upstream: %v %v", addrs, err)
 	}
+	// The debug log counts the answer and its time.
+	var dg struct {
+		DNS struct {
+			Answered int64 `json:"answered"`
+			Time     struct {
+				Count int64 `json:"count"`
+			} `json:"answer_time"`
+		} `json:"dns"`
+		Running bool `json:"engine_running"`
+	}
+	if err := json.Unmarshal([]byte(Diagnostics()), &dg); err != nil || !dg.Running || dg.DNS.Answered == 0 || dg.DNS.Time.Count == 0 {
+		t.Fatalf("diagnostics: %+v %v\n%s", dg, err, Diagnostics())
+	}
 }
 
 func genKey() (priv, pub [32]byte) {
@@ -664,6 +685,9 @@ func TestWireGuardMode(t *testing.T) {
 	SetRules(`{"10200":{"w":true,"m":true}}`)
 	if err := dialEcho(ph, netip.MustParseAddrPort("10.66.0.1:7")); err == nil {
 		t.Fatal("blocked app reached the tunnel")
+	}
+	if strings.Contains(Diagnostics(), `"handshakes_ok": 0`) {
+		t.Fatalf("handshake not counted: %s", Diagnostics())
 	}
 	_ = base64.StdEncoding
 }
