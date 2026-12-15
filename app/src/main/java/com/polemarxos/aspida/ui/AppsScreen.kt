@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -89,9 +88,12 @@ fun AppsScreen(onShowLog: (Int) -> Unit) {
         if (old.bypass != rule.bypass) Control.restartIfRunning(ctx)
     }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Apps", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Tap the icons to block an app on Wi-Fi or mobile data.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
+            )
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("Block all shown apps") }, onClick = {
@@ -118,12 +120,8 @@ fun AppsScreen(onShowLog: (Int) -> Unit) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(showSystem, { Store.showSystemApps = !showSystem }, label = { Text("System apps") })
             FilterChip(blockedOnly, { blockedOnly = !blockedOnly }, label = { Text("Blocked") })
-            FilterChip(byActivity, { byActivity = !byActivity }, label = { Text("Recent activity") })
+            FilterChip(byActivity, { byActivity = !byActivity }, label = { Text("Recent") })
         }
-        Text(
-            "Tap the icons to block an app on Wi-Fi or mobile data.",
-            Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         LazyColumn(Modifier.fillMaxSize()) {
             items(shown, key = { it.pkg }) { app ->
                 AppRow(app, rules[app.pkg] ?: AppRule(), stats[app.uid], onClick = { detail = app }) { setRule(app, it) }
@@ -154,7 +152,7 @@ private fun AppRow(app: AppInfo, rule: AppRule, st: AppStats?, onClick: () -> Un
             Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
             val line = when {
                 rule.bypass -> "Skips the VPN"
-                st != null -> "${st.allowed} allowed · ${st.blocked} blocked · ${formatBytes(st.up + st.down)}"
+                st != null -> "${formatBytes(st.up + st.down)} · ${st.blocked} blocked"
                 else -> app.pkg
             }
             Text(line, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

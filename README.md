@@ -15,6 +15,7 @@ and WireGuard normally can't be used together. Aspida does all three in a single
 | **Ad blocker** | Ads, trackers and malware servers are blocked by name, with well-known lists (AdGuard DNS filter, StevenBlack, HaGeZi, OISD) and your own domains. |
 | **HTTPS ad servers** | Encrypted connections announce the server's name. Aspida reads it (without decrypting anything) and stops connections to listed servers, even when an app looks names up on its own. QUIC can be blocked so apps use HTTPS that can be checked. |
 | **WireGuard** | Import your `.conf` file and send *all* traffic through your own server or VPN provider. Firewall and ad blocking keep working inside the tunnel. Kill switch: nothing leaves the phone outside it. |
+| **App Auditor** | Every app with its sensitive permissions, the tracker libraries found in its code (AdMob, Firebase Analytics, AppsFlyer, Facebook SDK, … over 80) and when it last used the camera, microphone or location. |
 | **Log** | Every connection and DNS lookup, per app, with what was blocked and why, and the data each app sent and received. |
 
 Nothing is sent anywhere: all filtering happens on the phone.
@@ -31,6 +32,9 @@ Once installed, Aspida finds and installs new versions by itself.
 2. **Apps**: tap the Wi-Fi or mobile icon of an app to block it there.
 3. **WireGuard**: *Import file* (or *Paste*) your configuration, then turn on *All traffic through WireGuard*.
 4. **Ad block**: choose lists, add your own domains, test a domain.
+5. **Apps → Auditor**: see each app's permissions and trackers. To also see when apps last used the camera,
+   microphone or location, give Aspida this permission once from a computer (USB debugging on):
+   `adb shell pm grant com.polemarxos.aspida android.permission.GET_APP_OPS_STATS`
 
 Tips:
 - For the strongest protection, make Aspida the *Always-on VPN* and turn on *Block connections without VPN*
@@ -61,6 +65,7 @@ Needs JDK 17, the Android SDK with the NDK, and Go 1.26+.
 ```
 ./gradlew assembleRelease        # builds native/ for all ABIs first (native/build.sh)
 ./gradlew testDebugUnitTest      # app tests
+./gradlew testDebugUnitTest -Pscreenshots --tests '*StoreScreenshots*'   # store/screenshots/1-3.png
 cd native && go test ./engine/   # engine tests (firewall, DNS, SNI, WireGuard end to end)
 ```
 

@@ -83,6 +83,13 @@ object LogStore {
         _apps.value = a
     }
 
+    /** For the store screenshots only. */
+    internal fun showDemo(entries: List<LogEntry>, totals: Totals, apps: Map<Int, AppStats>) {
+        _entries.value = entries
+        _totals.value = totals
+        _apps.value = apps
+    }
+
     @Synchronized
     fun clear() {
         if (Native.available()) Native.clearLog()

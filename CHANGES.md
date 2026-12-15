@@ -1,5 +1,10 @@
 # Changes
 
+## 1.1.0
+- New **App Auditor** (Apps → Auditor): every installed app with its sensitive permissions (allowed or not), the known tracker libraries found in its code (over 80: ads, analytics, attribution, crash reporting, marketing, location data) and when it last used the camera, microphone or location. Sort by trackers or by recent use, block an app's internet from there.
+- Last use of camera, microphone and location needs a one-time permission given from a computer with adb (the command is shown in the app, with a copy button).
+- Apps list: each app shows its data and blocked connections without being cut off; shorter filter and search labels.
+
 ## 1.0.1
 Bug fixes:
 - Importing a WireGuard file crashed on Android 10–12.

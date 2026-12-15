@@ -87,7 +87,7 @@ fun LogScreen(uidFilter: MutableState<Int?>) {
         OutlinedTextField(
             value = query, onValueChange = { query = it },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            placeholder = { Text("Search domains, addresses, apps") },
+            placeholder = { Text("Search domains or apps") },
             leadingIcon = { Icon(Icons.Default.Search, null) },
             trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Clear, "Clear") } },
             singleLine = true,

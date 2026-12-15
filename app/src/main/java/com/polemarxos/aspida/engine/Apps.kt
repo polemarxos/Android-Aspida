@@ -47,6 +47,13 @@ object Apps {
     /** The same app in another user (Xiaomi dual apps, second space, work profile) has UID user × 100000 + app id. */
     private fun appId(uid: Int) = if (uid < 0) uid else uid % 100000
 
+    /** For the store screenshots only. */
+    internal fun showDemo(list: List<AppInfo>, iconFor: (String) -> Bitmap) {
+        for (a in list) icons.put(a.pkg, iconFor(a.pkg))
+        byUid = list.groupBy { it.uid }
+        _apps.value = list
+    }
+
     fun forUid(uid: Int): List<AppInfo> = byUid[appId(uid)].orEmpty()
 
     /** A readable name for a UID. */

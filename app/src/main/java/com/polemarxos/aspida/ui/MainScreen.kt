@@ -76,7 +76,7 @@ fun MainScreen(activity: MainActivity) {
                     onSettings = { settings = true },
                     onTab = { tab = it },
                 )
-                Tab.APPS -> AppsScreen(onShowLog = { uid -> logFilterUid.value = uid; tab = Tab.LOG })
+                Tab.APPS -> AppsTab(onShowLog = { uid -> logFilterUid.value = uid; tab = Tab.LOG })
                 Tab.LOG -> LogScreen(logFilterUid)
                 Tab.ADS -> AdBlockScreen()
                 Tab.TUNNEL -> TunnelScreen(activity)

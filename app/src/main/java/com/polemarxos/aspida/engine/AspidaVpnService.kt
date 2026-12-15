@@ -56,6 +56,11 @@ class AspidaVpnService : VpnService() {
         private val _state = MutableStateFlow<VpnState>(VpnState.Off)
         val state: StateFlow<VpnState> = _state
 
+        /** For the store screenshots only. */
+        internal fun showDemo(s: VpnState) {
+            _state.value = s
+        }
+
         fun createChannel(ctx: Context) {
             val ch = NotificationChannel(CHANNEL, "Protection status", NotificationManager.IMPORTANCE_LOW)
             ch.setShowBadge(false)

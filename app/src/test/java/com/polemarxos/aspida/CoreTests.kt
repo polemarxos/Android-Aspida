@@ -1,6 +1,8 @@
 package com.polemarxos.aspida
 
+import com.polemarxos.aspida.engine.DexScanner
 import com.polemarxos.aspida.engine.LogStore
+import com.polemarxos.aspida.engine.Trackers
 import com.polemarxos.aspida.engine.WgConfig
 import com.polemarxos.aspida.update.Versions
 import org.junit.Assert.assertEquals
@@ -98,6 +100,36 @@ class CoreTests {
         assertEquals(3L, t.adsBlocked)
         assertEquals(200L, apps[10123]!!.down)
         assertTrue(LogStore.parseEvents("garbage").isEmpty())
+    }
+
+    private fun resource(name: String) = javaClass.classLoader!!.getResourceAsStream(name)!!.readBytes()
+
+    @Test
+    fun findsTrackersInDex() {
+        // A tiny app with AppsFlyer and Sentry classes (made with javac + d8), and one without.
+        val found = DexScanner.trackers(resource("trackers.dex")).map { it.name }.toSet()
+        assertEquals(setOf("AppsFlyer", "Sentry", "Google AdMob"), found)
+        assertTrue(DexScanner.trackers(resource("clean.dex")).isEmpty())
+        assertTrue(DexScanner.trackers(ByteArray(10)).isEmpty())
+        assertTrue(DexScanner.trackers("not a dex file at all, just some text that is long enough to have a header....".repeat(3).toByteArray()).isEmpty())
+    }
+
+    @Test
+    fun scansApkFiles() {
+        val apk = java.io.File.createTempFile("app", ".apk")
+        java.util.zip.ZipOutputStream(apk.outputStream()).use { z ->
+            z.putNextEntry(java.util.zip.ZipEntry("classes.dex")); z.write(resource("clean.dex")); z.closeEntry()
+            z.putNextEntry(java.util.zip.ZipEntry("classes2.dex")); z.write(resource("trackers.dex")); z.closeEntry()
+            z.putNextEntry(java.util.zip.ZipEntry("assets/classes3.dex")); z.write(resource("trackers.dex")); z.closeEntry()
+        }
+        assertEquals(3, DexScanner.scanApk(listOf(apk.path)).size)
+        apk.delete()
+    }
+
+    @Test
+    fun trackerPrefixesAreValid() {
+        for (t in Trackers.all) for (p in t.packages) assertTrue("${t.name}: $p", Regex("""[a-z0-9_]+(\.[A-Za-z0-9_]+)+""").matches(p))
+        assertEquals(Trackers.all.size, Trackers.all.map { it.name }.toSet().size)
     }
 
     @Test
