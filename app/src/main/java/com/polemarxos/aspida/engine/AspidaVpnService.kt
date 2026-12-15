@@ -1,0 +1,288 @@
+package com.polemarxos.aspida.engine
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.VpnService
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.polemarxos.aspida.MainActivity
+import com.polemarxos.aspida.R
+import com.polemarxos.aspida.ui.formatBytes
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.net.InetAddress
+import java.net.UnknownHostException
+
+sealed class VpnState {
+    data object Off : VpnState()
+    data object Starting : VpnState()
+    /** [tunnel]: the WireGuard configuration in use, or null without a tunnel. */
+    data class On(val tunnel: String?) : VpnState()
+    data class Failed(val message: String) : VpnState()
+}
+
+/** The VPN: every app's traffic comes through the engine, which filters it and sends it on. */
+class AspidaVpnService : VpnService() {
+    companion object {
+        const val ACTION_START = "com.polemarxos.aspida.START"
+        const val ACTION_STOP = "com.polemarxos.aspida.STOP"
+        const val CHANNEL = "status"
+        private const val NOTIF_ID = 1
+
+        private val _state = MutableStateFlow<VpnState>(VpnState.Off)
+        val state: StateFlow<VpnState> = _state
+
+        fun createChannel(ctx: Context) {
+            val ch = NotificationChannel(CHANNEL, "Protection status", NotificationManager.IMPORTANCE_LOW)
+            ch.setShowBadge(false)
+            ctx.getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val startLock = Mutex()
+    private var pollJob: Job? = null
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
+    private var pkgReceiver: BroadcastReceiver? = null
+    private var mtu = 1500
+
+    override fun onCreate() {
+        super.onCreate()
+        Native.cm = getSystemService(ConnectivityManager::class.java)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            Store.enabled = false
+            shutdown()
+            return START_NOT_STICKY
+        }
+        // Started by us, by "Always-on VPN" or after being killed: (re)build the VPN.
+        Store.enabled = true
+        goForeground(notification("Starting…", null))
+        scope.launch { startLock.withLock { startVpn() } }
+        return START_STICKY
+    }
+
+    private suspend fun startVpn() {
+        if (_state.value !is VpnState.On) _state.value = VpnState.Starting
+        try {
+            if (!Native.available()) throw IllegalStateException("The network engine could not be loaded")
+            if (Apps.apps.value.isEmpty()) Apps.load(this)
+            Control.applyOptions()
+            Control.applyRules()
+            if (Blocklists.total.value == 0) Blocklists.apply(this)
+
+            val tunnelName = Store.activeConfig
+            val tunnel = if (Store.useTunnel) {
+                Store.activeWg() ?: throw IllegalStateException("Choose a WireGuard configuration first (WireGuard tab)")
+            } else null
+            val uapi = if (tunnel != null) withContext(Dispatchers.IO) {
+                tunnel.toUapi { host ->
+                    try {
+                        InetAddress.getByName(host).hostAddress!!
+                    } catch (_: UnknownHostException) {
+                        throw IllegalStateException("Cannot find the WireGuard server \"$host\" (no internet?)")
+                    }
+                }
+            } else ""
+
+            val b = Builder()
+                .setSession("Aspida")
+                .setConfigureIntent(mainIntent())
+            if (tunnel != null) {
+                for (a in tunnel.addresses) {
+                    val (ip, prefix) = WgConfig.parseCidr(a)!!
+                    b.addAddress(ip, prefix)
+                }
+                mtu = tunnel.mtu ?: 1280
+            } else {
+                b.addAddress("10.111.222.1", 24)
+                b.addAddress("fd00:a5:1d::1", 64)
+                mtu = 1500
+            }
+            b.setMtu(mtu)
+            // Everything comes in; what may not pass is dropped (with a tunnel: that is the kill switch).
+            b.addRoute("0.0.0.0", 0)
+            b.addRoute("::", 0)
+            b.addDnsServer("10.111.222.3")
+            // Aspida's own connections (WireGuard, list downloads) go straight to the network.
+            b.addDisallowedApplication(packageName)
+            for ((pkg, rule) in Store.rules()) {
+                if (rule.bypass) try {
+                    b.addDisallowedApplication(pkg)
+                } catch (_: PackageManager.NameNotFoundException) {
+                }
+            }
+            b.setMetered(false)
+            b.setBlocking(false)
+
+            val pfd = b.establish() ?: throw IllegalStateException("Aspida is no longer allowed to be the VPN; start it again")
+            val fd = pfd.detachFd()
+            val err = Native.start(fd, mtu, uapi, tunnel?.hasIpv6 ?: true)
+            if (err.isNotEmpty()) throw IllegalStateException(err)
+
+            _state.value = VpnState.On(if (tunnel != null) tunnelName else null)
+            watchNetwork()
+            watchPackages()
+            startPolling()
+            scope.launch { Blocklists.refreshIfOld(this@AspidaVpnService) }
+        } catch (e: Exception) {
+            _state.value = VpnState.Failed(e.message ?: e.javaClass.simpleName)
+            stopEngine()
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    private fun startPolling() {
+        if (pollJob?.isActive == true) return
+        pollJob = scope.launch {
+            var n = 0
+            while (isActive) {
+                LogStore.poll()
+                if (n++ % 10 == 0) updateNotification()
+                delay(1000)
+            }
+        }
+    }
+
+    private fun watchNetwork() {
+        if (netCallback != null) return
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                val wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                Native.setWifi(wifi)
+                setUnderlyingNetworks(arrayOf(network))
+            }
+
+            override fun onLost(network: Network) {
+                setUnderlyingNetworks(null)
+            }
+        }
+        // Aspida is outside its own VPN, so its default network is the real one (Wi-Fi or mobile).
+        cm.registerDefaultNetworkCallback(cb)
+        netCallback = cb
+    }
+
+    /** New apps: block them if wanted, and refresh the UID → app table. */
+    private fun watchPackages() {
+        if (pkgReceiver != null) return
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, intent: Intent) {
+                val pkg = intent.data?.schemeSpecificPart ?: return
+                val replacing = intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
+                if (intent.action == Intent.ACTION_PACKAGE_ADDED && !replacing && Store.blockNewApps) {
+                    Store.setRule(pkg, AppRule(wifi = true, mobile = true))
+                }
+                scope.launch {
+                    Apps.load(ctx)
+                    Control.applyRules()
+                }
+            }
+        }
+        val f = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addDataScheme("package")
+        }
+        ContextCompat.registerReceiver(this, r, f, ContextCompat.RECEIVER_EXPORTED)
+        pkgReceiver = r
+    }
+
+    private fun stopEngine() {
+        pollJob?.cancel()
+        pollJob = null
+        netCallback?.let { runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } }
+        netCallback = null
+        pkgReceiver?.let { runCatching { unregisterReceiver(it) } }
+        pkgReceiver = null
+        if (Native.available()) Native.stop()
+        LogStore.poll()
+    }
+
+    private fun shutdown() {
+        stopEngine()
+        _state.value = VpnState.Off
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onRevoke() {
+        // Another VPN app took over, or the user turned Aspida off in the system settings.
+        Store.enabled = false
+        shutdown()
+    }
+
+    override fun onDestroy() {
+        if (_state.value !is VpnState.Failed) {
+            stopEngine()
+            _state.value = VpnState.Off
+        }
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    // ---- notification ----
+
+    private fun mainIntent(): PendingIntent = PendingIntent.getActivity(
+        this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    private fun notification(title: String, text: String?): Notification {
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, AspidaVpnService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_shield)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(mainIntent())
+            .addAction(0, "Turn off", stop)
+            .build()
+    }
+
+    private fun goForeground(n: Notification) {
+        val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+        ServiceCompat.startForeground(this, NOTIF_ID, n, type)
+    }
+
+    private fun updateNotification() {
+        val st = _state.value as? VpnState.On ?: return
+        val t = LogStore.totals.value
+        val title = if (st.tunnel != null) "Protected · WireGuard (${st.tunnel})" else "Protected"
+        val text = "${t.adsBlocked} ads · ${t.fwBlocked} connections blocked · ${formatBytes(t.up + t.down)}"
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification(title, text))
+    }
+}

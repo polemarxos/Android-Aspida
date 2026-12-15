@@ -1,0 +1,196 @@
+package com.polemarxos.aspida.ui
+
+import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
+import android.widget.Toast
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.polemarxos.aspida.BuildConfig
+import com.polemarxos.aspida.engine.Store
+import com.polemarxos.aspida.update.Updater
+import kotlinx.coroutines.launch
+
+@Composable
+fun SettingsScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val tick by Store.changes.collectAsState()
+    var update by remember { mutableStateOf<Updater.Update?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    var checkResult by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        }
+
+        SectionCard("Protection") {
+            SwitchRow("Start when the phone starts", "Turns protection back on after a restart if it was on", tick.let { Store.startOnBoot }) {
+                Store.startOnBoot = it
+            }
+            SwitchRow("Block newly installed apps", "New apps get no internet until you allow them", Store.blockNewApps) {
+                Store.blockNewApps = it
+            }
+            Text(
+                "For the strongest protection, make Aspida the \"Always-on VPN\" and turn on \"Block connections without VPN\".",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(onClick = { ctx.startActivity(Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) {
+                Text("Open VPN settings")
+            }
+            val pm = ctx.getSystemService(PowerManager::class.java)
+            if (!pm.isIgnoringBatteryOptimizations(ctx.packageName)) {
+                Text(
+                    "Battery saving may stop Aspida in the background (on Xiaomi also set Battery saver → No restrictions and allow Autostart).",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(onClick = { askBatteryExemption(ctx) }) { Text("Don't optimise Aspida's battery use") }
+            }
+        }
+
+        SectionCard("Look") {
+            for ((key, label) in listOf("system" to "Like the phone", "dark" to "Dark", "light" to "Light")) {
+                Row(Modifier.fillMaxWidth().clickable { Store.theme = key }, verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = Store.theme == key, onClick = null)
+                    Spacer(Modifier.size(8.dp))
+                    Text(label)
+                }
+            }
+        }
+
+        SectionCard("Updates") {
+            SwitchRow("Look for new versions", "When the app opens", Store.checkUpdates) { Store.checkUpdates = it }
+            TextButton(enabled = !checking, onClick = {
+                checking = true
+                checkResult = null
+                scope.launch {
+                    try {
+                        val u = Updater.check()
+                        if (u == null) checkResult = "You have the newest version." else update = u
+                    } catch (e: Exception) {
+                        checkResult = "Could not check: ${e.message}"
+                    }
+                    checking = false
+                }
+            }) { Text(if (checking) "Checking…" else "Check now") }
+            checkResult?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+
+        SectionCard("About") {
+            Text("Aspida ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                "Firewall, ad blocker and WireGuard in one VPN, without root. Everything is filtered on the phone; nothing is sent anywhere else.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Package: ${ctx.packageName}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                IconButton(onClick = {
+                    ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("package", ctx.packageName))
+                    Toast.makeText(ctx, "Copied", Toast.LENGTH_SHORT).show()
+                }) { Icon(Icons.Default.ContentCopy, "Copy package name") }
+            }
+            TextButton(onClick = {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/${Updater.REPO}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }) { Text("github.com/${Updater.REPO}") }
+        }
+    }
+
+    update?.let { u -> UpdateDialog(u) { update = null } }
+}
+
+@SuppressLint("BatteryLife")
+private fun askBatteryExemption(ctx: Context) {
+    try {
+        ctx.startActivity(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    } catch (_: Exception) {
+        ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
+
+/** Shows a new version and downloads / installs it inside the app. */
+@Composable
+fun UpdateDialog(u: Updater.Update, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var progress by remember { mutableStateOf<Float?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = { if (progress == null) onDismiss() },
+        title = { Text("Aspida ${u.version} is available") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(u.notes, style = MaterialTheme.typography.bodySmall)
+                progress?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth()) }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = progress == null, onClick = {
+                if (!Updater.canInstall(ctx)) {
+                    Updater.openInstallPermissionSettings(ctx)
+                    return@TextButton
+                }
+                error = null
+                progress = 0f
+                scope.launch {
+                    try {
+                        val apk = Updater.download(ctx, u) { progress = it }
+                        Updater.install(ctx, apk)
+                        onDismiss()
+                    } catch (e: Exception) {
+                        error = e.message ?: "Download failed"
+                    }
+                    progress = null
+                }
+            }) { Text(if (Updater.canInstall(ctx)) "Update" else "Allow installing updates") }
+        },
+        dismissButton = { if (progress == null) TextButton(onClick = onDismiss) { Text("Later") } },
+    )
+}

@@ -1,0 +1,115 @@
+package com.polemarxos.aspida
+
+import com.polemarxos.aspida.engine.LogStore
+import com.polemarxos.aspida.engine.WgConfig
+import com.polemarxos.aspida.update.Versions
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class CoreTests {
+    private val conf = """
+        # From the VPN provider
+        [Interface]
+        PrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=
+        Address = 10.66.66.2/32, fd42:42:42::2/128
+        DNS = 10.66.66.1, 1.1.1.1, home.lan
+        MTU = 1420
+
+        [Peer]
+        PublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=
+        PresharedKey = /UwcSPg38hW/D9Y3tcS1FOV0K1wuURMbS0sesJEP5ak=
+        Endpoint = vpn.example.com:51820
+        AllowedIPs = 0.0.0.0/0
+        AllowedIPs = ::/0
+        PersistentKeepalive = 25
+    """.trimIndent()
+
+    @Test
+    fun parsesWgQuickConfig() {
+        val c = WgConfig.parse(conf)
+        assertEquals(listOf("10.66.66.2/32", "fd42:42:42::2/128"), c.addresses)
+        assertEquals(listOf("10.66.66.1", "1.1.1.1"), c.dnsServers)
+        assertEquals(1420, c.mtu)
+        assertTrue(c.hasIpv4 && c.hasIpv6)
+        val p = c.peers.single()
+        assertEquals("vpn.example.com:51820", p.endpoint)
+        assertEquals(listOf("0.0.0.0/0", "::/0"), p.allowedIps)
+        assertEquals(25, p.keepalive)
+    }
+
+    @Test
+    fun makesUapi() {
+        val uapi = WgConfig.parse(conf).toUapi { host -> assertEquals("vpn.example.com", host); "203.0.113.7" }
+        assertTrue(uapi.startsWith("private_key=c809f3e531"))
+        assertTrue(uapi.contains("\nendpoint=203.0.113.7:51820\n"))
+        assertTrue(uapi.contains("\nallowed_ip=0.0.0.0/0\nallowed_ip=::/0\n"))
+        assertTrue(uapi.contains("\npersistent_keepalive_interval=25\n"))
+        assertTrue(uapi.contains("\npreshared_key="))
+        val v6 = WgConfig.parse(conf.replace("vpn.example.com:51820", "[2001:db8::1]:51820")).toUapi { fail(); "" }
+        assertTrue(v6.contains("endpoint=[2001:db8::1]:51820"))
+    }
+
+    @Test
+    fun rejectsBadConfigs() {
+        for (bad in listOf(
+            "[Interface]\nAddress = 10.0.0.2/32\n[Peer]\nPublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=",
+            conf.replace("PrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=", "PrivateKey = short"),
+            conf.replace("Endpoint = vpn.example.com:51820", "Endpoint = vpn.example.com"),
+            conf.replace("10.66.66.2/32", "10.66.666.2/32"),
+            conf.substringBefore("[Peer]"),
+        )) {
+            try {
+                WgConfig.parse(bad)
+                fail("accepted: $bad")
+            } catch (e: IllegalArgumentException) {
+                assertTrue(e.message!!.isNotEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun cidr() {
+        assertEquals("10.0.0.2" to 32, WgConfig.parseCidr("10.0.0.2"))
+        assertEquals("fd00::1" to 64, WgConfig.parseCidr("fd00::1/64"))
+        assertNull(WgConfig.parseCidr("10.0.0.2/33"))
+        assertNull(WgConfig.parseCidr("example.com/32"))
+        assertTrue(WgConfig.isIpv4("192.168.1.1"))
+        assertFalse(WgConfig.isIpv4("192.168.1"))
+    }
+
+    @Test
+    fun parsesEngineLog() {
+        val ev = LogStore.parseEvents(
+            """[{"s":1,"t":1700000000000,"u":10123,"k":"dns","h":"ads.example.com","x":2,"q":1},
+               {"s":2,"t":1700000000001,"u":10123,"k":"tcp","h":"example.com","a":"93.184.216.34","p":443,"x":0}]""",
+        )
+        assertEquals(2, ev.size)
+        assertTrue(ev[0].blocked && ev[0].isDns)
+        assertEquals(443, ev[1].port)
+        assertFalse(ev[1].blocked)
+        val (t, apps) = LogStore.parseStats(
+            """{"totals":{"dns":5,"dnsBlocked":2,"conns":3,"fwBlocked":1,"sniBlocked":1,"quicBlocked":0,"up":100,"down":200},
+                "apps":{"10123":{"allowed":3,"blocked":2,"up":100,"down":200,"last":5}}}""",
+        )
+        assertEquals(3L, t.adsBlocked)
+        assertEquals(200L, apps[10123]!!.down)
+        assertTrue(LogStore.parseEvents("garbage").isEmpty())
+    }
+
+    @Test
+    fun versions() {
+        assertTrue(Versions.isNewer("1.0.10", "1.0.9"))
+        assertFalse(Versions.isNewer("v1.0.0", "1.0.0"))
+        val assets = listOf(
+            Versions.Asset("Aspida.apk", "u", 1),
+            Versions.Asset("Aspida-arm64-v8a.apk", "a", 1),
+            Versions.Asset("SHA256SUMS.txt", "s", 1),
+        )
+        assertEquals("Aspida-arm64-v8a.apk", Versions.pickApk(assets, listOf("arm64-v8a"))!!.name)
+        assertEquals("Aspida.apk", Versions.pickApk(assets, listOf("x86"))!!.name)
+    }
+}

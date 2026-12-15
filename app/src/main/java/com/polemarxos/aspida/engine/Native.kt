@@ -1,0 +1,51 @@
+package com.polemarxos.aspida.engine
+
+import android.net.ConnectivityManager
+import android.os.Process
+import java.net.InetAddress
+import java.net.InetSocketAddress
+
+/** The Go network engine (native/). */
+object Native {
+    @Volatile var cm: ConnectivityManager? = null
+
+    private val loaded: Boolean by lazy {
+        try {
+            System.loadLibrary("aspida"); true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun available() = loaded
+
+    /** Starts filtering on the VPN interface [fd] (the engine owns it afterwards). Returns an error or "". */
+    @JvmStatic external fun start(fd: Int, mtu: Int, wgUapi: String, ipv6: Boolean): String
+    @JvmStatic external fun stop()
+    @JvmStatic external fun setOptions(json: String): String
+    @JvmStatic external fun setRules(json: String): String
+    @JvmStatic external fun loadBlocklist(json: String): Int
+    @JvmStatic external fun setWifi(wifi: Boolean)
+    @JvmStatic external fun events(since: Long): String
+    @JvmStatic external fun stats(): String
+    @JvmStatic external fun clearLog()
+    @JvmStatic external fun wgStatus(): String
+    @JvmStatic external fun isBlocked(name: String): Boolean
+
+    fun ensureLoaded(): Boolean = loaded
+
+    /** Called by the engine for every new connection: which app (Linux UID) owns it. */
+    @JvmStatic
+    fun uidOf(proto: Int, src: ByteArray, srcPort: Int, dst: ByteArray, dstPort: Int): Int {
+        val cm = cm ?: return -1
+        return try {
+            cm.getConnectionOwnerUid(
+                proto,
+                InetSocketAddress(InetAddress.getByAddress(src), srcPort),
+                InetSocketAddress(InetAddress.getByAddress(dst), dstPort),
+            ).takeIf { it != Process.INVALID_UID } ?: -1
+        } catch (_: Exception) {
+            -1
+        }
+    }
+}

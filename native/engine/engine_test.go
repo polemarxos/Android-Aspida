@@ -1,0 +1,422 @@
+package engine
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/curve25519"
+	"golang.zx2c4.com/wireguard/conn"
+	"golang.zx2c4.com/wireguard/device"
+	"golang.zx2c4.com/wireguard/tun/netstack"
+)
+
+// ---- unit tests ----
+
+func TestBlocklistFormats(t *testing.T) {
+	b := NewBlocklist()
+	b.AddReader(strings.NewReader(`# comment
+0.0.0.0 ads.example.com
+127.0.0.1 tracker.example.org other.example.org # trailing
+0.0.0.0 localhost
+||adserver.net^
+||withopts.net^$third-party
+@@||good.adserver.net^
+plain.example.net
+/regex/
+`))
+	cases := map[string]bool{
+		"ads.example.com":     true,
+		"sub.ads.example.com": false, // hosts entries are exact
+		"tracker.example.org": true,
+		"other.example.org":   true,
+		"localhost":           false,
+		"adserver.net":        true,
+		"x.y.adserver.net":    true,
+		"good.adserver.net":   false,
+		"a.good.adserver.net": false,
+		"withopts.net":        false,
+		"plain.example.net":   true,
+		"example.com":         false,
+		"ADS.Example.COM.":    true,
+	}
+	for name, want := range cases {
+		if got := b.Blocked(name); got != want {
+			t.Errorf("Blocked(%q) = %v, want %v", name, got, want)
+		}
+	}
+	b.BlockDomain("mine.com")
+	b.AllowDomain("ok.mine.com")
+	if !b.Blocked("x.mine.com") || b.Blocked("ok.mine.com") {
+		t.Error("user entries")
+	}
+}
+
+func dnsQueryMsg(id uint16, name string, qtype uint16) []byte {
+	m := make([]byte, 12)
+	binary.BigEndian.PutUint16(m[0:2], id)
+	m[2] = 0x01 // RD
+	binary.BigEndian.PutUint16(m[4:6], 1)
+	for _, l := range strings.Split(name, ".") {
+		m = append(m, byte(len(l)))
+		m = append(m, l...)
+	}
+	m = append(m, 0, byte(qtype>>8), byte(qtype), 0, 1)
+	return m
+}
+
+func TestDNS(t *testing.T) {
+	q := dnsQueryMsg(0x1234, "Ads.Example.com", dnsTypeA)
+	dq, err := parseDNSQuery(q)
+	if err != nil || dq.name != "ads.example.com" || dq.qtype != dnsTypeA || dq.id != 0x1234 {
+		t.Fatalf("parse: %+v %v", dq, err)
+	}
+	r := blockedDNSResponse(q, dq)
+	name, addrs := dnsAnswers(r)
+	if name != "ads.example.com" || len(addrs) != 1 || !addrs[0].IsUnspecified() || !addrs[0].Is4() {
+		t.Fatalf("blocked A answer: %q %v", name, addrs)
+	}
+	q6 := dnsQueryMsg(1, "x.com", dnsTypeAAAA)
+	dq6, _ := parseDNSQuery(q6)
+	_, addrs = dnsAnswers(blockedDNSResponse(q6, dq6))
+	if len(addrs) != 1 || !addrs[0].Is6() {
+		t.Fatalf("blocked AAAA: %v", addrs)
+	}
+	qmx := dnsQueryMsg(1, "x.com", 15)
+	dqmx, _ := parseDNSQuery(qmx)
+	if rc := blockedDNSResponse(qmx, dqmx)[3] & 0x0f; rc != 3 {
+		t.Fatalf("MX rcode %d", rc)
+	}
+}
+
+func TestSNI(t *testing.T) {
+	// Capture a real ClientHello from crypto/tls.
+	a, b := net.Pipe()
+	go func() {
+		c := tls.Client(a, &tls.Config{ServerName: "Ads.Example.COM", InsecureSkipVerify: true})
+		c.Handshake()
+	}()
+	buf := make([]byte, 16384)
+	n, _ := b.Read(buf)
+	a.Close()
+	b.Close()
+	if got := parseSNI(buf[:n]); got != "ads.example.com" {
+		t.Fatalf("SNI = %q", got)
+	}
+	if parseSNI([]byte("GET / HTTP/1.1\r\n")) != "" {
+		t.Fatal("not TLS")
+	}
+}
+
+func TestChecksums(t *testing.T) {
+	src := netip.MustParseAddrPort("10.0.0.2:5000")
+	dst := netip.MustParseAddrPort("10.0.0.1:53")
+	pkt := buildUDP(src, dst, []byte("hello"))
+	p, ok := parsePacket(pkt)
+	if !ok || p.sport != 5000 || p.dport != 53 || string(p.payload) != "hello" {
+		t.Fatal("parse")
+	}
+	if checksumFold(checksumAdd(0, pkt[:20])) != 0 {
+		t.Fatal("ip checksum")
+	}
+	if checksumFold(checksumAdd(pseudoSum(p.src, p.dst, protoUDP, len(pkt)-20), pkt[20:])) != 0 {
+		t.Fatal("udp checksum")
+	}
+	src6 := netip.MustParseAddrPort("[fd00::2]:5000")
+	dst6 := netip.MustParseAddrPort("[fd00::1]:80")
+	p6, ok := parsePacket(buildUDP(src6, dst6, []byte("x")))
+	if !ok || p6.ver != 6 || p6.dst != dst6.Addr() {
+		t.Fatal("v6")
+	}
+}
+
+// ---- end-to-end tests ----
+
+// phone is a user-space TCP/IP stack standing in for the apps: its packets go through a
+// socket pair that plays the VPN interface.
+type phone struct {
+	net  *netstack.Net
+	fd   int
+	stop chan struct{}
+}
+
+func newPhone(t *testing.T, addrs ...string) *phone {
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_SEQPACKET, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var local []netip.Addr
+	for _, a := range addrs {
+		local = append(local, netip.MustParseAddr(a))
+	}
+	dev, tnet, err := netstack.CreateNetTUN(local, []netip.Addr{VirtualDNS}, 1400)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ph := &phone{net: tnet, fd: fds[0], stop: make(chan struct{})}
+	side := os.NewFile(uintptr(fds[1]), "phone")
+	go func() { // phone -> engine
+		bufs := [][]byte{make([]byte, 65536)}
+		sizes := []int{0}
+		for {
+			n, err := dev.Read(bufs, sizes, 0)
+			if err != nil {
+				return
+			}
+			if n > 0 {
+				side.Write(bufs[0][:sizes[0]])
+			}
+		}
+	}()
+	go func() { // engine -> phone
+		buf := make([]byte, 65536)
+		for {
+			n, err := side.Read(buf)
+			if err != nil {
+				return
+			}
+			pkt := append([]byte(nil), buf[:n]...)
+			dev.Write([][]byte{pkt}, 0)
+		}
+	}()
+	t.Cleanup(func() { Stop(); dev.Close(); side.Close() })
+	return ph
+}
+
+func hostIP(t *testing.T) netip.Addr {
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok {
+			if ip, ok := netip.AddrFromSlice(n.IP.To4()); ok && n.IP.To4() != nil && !ip.IsLoopback() {
+				return ip
+			}
+		}
+	}
+	t.Skip("no non-loopback IPv4 address")
+	return netip.Addr{}
+}
+
+func echoServer(t *testing.T, ip netip.Addr) netip.AddrPort {
+	l, err := net.Listen("tcp", netip.AddrPortFrom(ip, 0).String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() { io.Copy(c, c); c.Close() }()
+		}
+	}()
+	return netip.MustParseAddrPort(l.Addr().String())
+}
+
+func resetState(uid int) {
+	SetUIDFunc(func(int, netip.AddrPort, netip.AddrPort) int { return uid })
+	SetOptions(`{"adblock":true,"sni":true,"blockQuic":true,"dns":["127.0.0.1"]}`)
+	SetRules(`{}`)
+	b := NewBlocklist()
+	b.BlockDomain("ads.example.com")
+	blocklist.Store(b)
+	onWifi.Store(true)
+}
+
+func dialEcho(ph *phone, target netip.AddrPort) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := ph.net.DialContext(ctx, "tcp", target.String())
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	msg := strings.Repeat("aspida", 20000) // ~120 KB
+	go c.Write([]byte(msg))
+	got := make([]byte, len(msg))
+	if _, err := io.ReadFull(c, got); err != nil {
+		return err
+	}
+	if string(got) != msg {
+		return fmt.Errorf("echo mismatch")
+	}
+	return nil
+}
+
+func TestDirectMode(t *testing.T) {
+	resetState(10123)
+	ip := hostIP(t)
+	echo := echoServer(t, ip)
+	ph := newPhone(t, "10.111.222.1")
+	if err := Start(ph.fd, 1400, "", false); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := dialEcho(ph, echo); err != nil {
+		t.Fatalf("allowed connection: %v", err)
+	}
+
+	// The app gets blocked: new connections are refused.
+	SetRules(`{"10123":{"w":true,"m":false}}`)
+	if err := dialEcho(ph, echo); err == nil {
+		t.Fatal("blocked app could connect")
+	}
+	// Blocked on mobile only, and we are on Wi-Fi.
+	SetRules(`{"10123":{"w":false,"m":true}}`)
+	if err := dialEcho(ph, echo); err != nil {
+		t.Fatalf("mobile-only rule on wifi: %v", err)
+	}
+	SetRules(`{}`)
+
+	// HTTPS to a blocked server name is reset.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := ph.net.DialContext(ctx, "tcp", echo.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc := tls.Client(c, &tls.Config{ServerName: "ads.example.com", InsecureSkipVerify: true})
+	tc.SetDeadline(time.Now().Add(5 * time.Second))
+	if err := tc.Handshake(); err == nil {
+		t.Fatal("TLS to blocked SNI succeeded")
+	}
+	tc.Close()
+
+	// DNS: a blocked name is answered locally with 0.0.0.0.
+	uc, err := ph.net.DialUDPAddrPort(netip.AddrPort{}, netip.AddrPortFrom(VirtualDNS, 53))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer uc.Close()
+	uc.Write(dnsQueryMsg(7, "ads.example.com", dnsTypeA))
+	uc.SetReadDeadline(time.Now().Add(3 * time.Second))
+	buf := make([]byte, 1500)
+	n, err := uc.Read(buf)
+	if err != nil {
+		t.Fatalf("blocked dns: %v", err)
+	}
+	if _, addrs := dnsAnswers(buf[:n]); len(addrs) != 1 || !addrs[0].IsUnspecified() {
+		t.Fatalf("blocked dns answer %v", addrs)
+	}
+
+	// Anything but DNS to the virtual DNS server is refused at once (Private DNS probing port 853).
+	start := time.Now()
+	if _, err := ph.net.DialContext(ctx, "tcp", netip.AddrPortFrom(VirtualDNS, 853).String()); err == nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("port 853 on the virtual DNS: %v after %v", err, time.Since(start))
+	}
+
+	ev := Events(0)
+	for _, want := range []string{`"x":1`, `"x":4`, `"k":"dns","h":"ads.example.com"`} {
+		if !strings.Contains(ev, want) {
+			t.Errorf("log lacks %s: %s", want, ev)
+		}
+	}
+}
+
+func TestDirectDNSForward(t *testing.T) {
+	resetState(10123)
+	// A fake upstream DNS server on port 53 (needs root); skipped otherwise.
+	ip := hostIP(t)
+	pc, err := net.ListenPacket("udp", netip.AddrPortFrom(ip, 53).String())
+	if err != nil {
+		t.Skip("cannot listen on port 53:", err)
+	}
+	defer pc.Close()
+	SetOptions(fmt.Sprintf(`{"adblock":true,"dns":["%s"]}`, ip))
+	go func() {
+		buf := make([]byte, 1500)
+		for {
+			n, from, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			q, _ := parseDNSQuery(buf[:n])
+			r := blockedDNSResponse(buf[:n], q) // shape of an answer
+			copy(r[len(r)-4:], []byte{93, 184, 216, 34})
+			pc.WriteTo(r, from)
+		}
+	}()
+	ph := newPhone(t, "10.111.222.1")
+	if err := Start(ph.fd, 1400, "", false); err != nil {
+		t.Fatal(err)
+	}
+	addrs, err := ph.net.LookupHost("example.com")
+	if err != nil || len(addrs) == 0 || addrs[0] != "93.184.216.34" {
+		t.Fatalf("lookup through upstream: %v %v", addrs, err)
+	}
+}
+
+func genKey() (priv, pub [32]byte) {
+	f, _ := os.Open("/dev/urandom")
+	io.ReadFull(f, priv[:])
+	f.Close()
+	priv[0] &= 248
+	priv[31] = (priv[31] & 127) | 64
+	p, _ := curve25519.X25519(priv[:], curve25519.Basepoint)
+	copy(pub[:], p)
+	return
+}
+
+func TestWireGuardMode(t *testing.T) {
+	resetState(10200)
+	// The "server": a WireGuard peer on localhost with its own TCP/IP stack and an echo service.
+	sPriv, sPub := genKey()
+	cPriv, cPub := genKey()
+	sdev, snet, err := netstack.CreateNetTUN([]netip.Addr{netip.MustParseAddr("10.66.0.1")}, nil, 1420)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := device.NewDevice(sdev, conn.NewDefaultBind(), device.NewLogger(device.LogLevelError, "srv "))
+	defer server.Close()
+	uapiS := fmt.Sprintf("private_key=%s\nlisten_port=51999\npublic_key=%s\nallowed_ip=10.66.0.2/32\n",
+		hex.EncodeToString(sPriv[:]), hex.EncodeToString(cPub[:]))
+	if err := server.IpcSet(uapiS); err != nil {
+		t.Fatal(err)
+	}
+	server.Up()
+	port := "51999"
+	l, err := snet.ListenTCP(&net.TCPAddr{Port: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() { io.Copy(c, c); c.Close() }()
+		}
+	}()
+
+	ph := newPhone(t, "10.66.0.2")
+	uapiC := fmt.Sprintf("private_key=%s\nreplace_peers=true\npublic_key=%s\nendpoint=127.0.0.1:%s\nallowed_ip=0.0.0.0/0\npersistent_keepalive_interval=25\n",
+		hex.EncodeToString(cPriv[:]), hex.EncodeToString(sPub[:]), port)
+	if err := Start(ph.fd, 1420, uapiC, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := dialEcho(ph, netip.MustParseAddrPort("10.66.0.1:7")); err != nil {
+		t.Fatalf("through tunnel: %v", err)
+	}
+	if s := WGStatus(); !strings.Contains(s, `"tunnel":true`) || strings.Contains(s, `"handshake":0`) {
+		t.Fatalf("status %s", s)
+	}
+	SetRules(`{"10200":{"w":true,"m":true}}`)
+	if err := dialEcho(ph, netip.MustParseAddrPort("10.66.0.1:7")); err == nil {
+		t.Fatal("blocked app reached the tunnel")
+	}
+	_ = base64.StdEncoding
+}

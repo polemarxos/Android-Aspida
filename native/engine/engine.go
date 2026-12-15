@@ -1,0 +1,555 @@
+// Package engine is Aspida's network engine. It reads every packet that apps send into the
+// VPN interface, decides per app and per DNS name whether it may pass, and hands the allowed
+// packets either to WireGuard or, without a tunnel, to a user-space TCP/IP stack that opens
+// normal sockets for them (the app itself is excluded from its own VPN, so those sockets go
+// straight to the network).
+package engine
+
+import (
+	"encoding/json"
+	"errors"
+	"net/netip"
+	"os"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// VirtualDNS is the DNS server address given to Android. Queries to it are filtered and then
+// sent on to the real (upstream) server.
+var VirtualDNS = netip.MustParseAddr("10.111.222.3")
+
+// Options are the settings of the filter.
+type Options struct {
+	AdBlock   bool     `json:"adblock"`
+	SNI       bool     `json:"sni"`
+	BlockQUIC bool     `json:"blockQuic"`
+	DNS       []string `json:"dns"`
+}
+
+// Rule blocks an app (by Linux UID) on Wi-Fi and/or mobile data.
+type Rule struct {
+	Wifi   bool `json:"w"`
+	Mobile bool `json:"m"`
+}
+
+// UIDFunc finds the app (UID) that owns a connection; -1 if unknown.
+type UIDFunc func(proto int, src, dst netip.AddrPort) int
+
+type sink interface {
+	Send(pkt []byte)
+	Close()
+}
+
+// Shared state: kept between starts so settings and the log survive reconnects.
+var (
+	opts      atomic.Pointer[Options]
+	rules     atomic.Pointer[map[int]Rule]
+	blocklist atomic.Pointer[Blocklist]
+	onWifi    atomic.Bool
+	uidFunc   atomic.Pointer[UIDFunc]
+	Log       = newEventLog()
+
+	mu      sync.Mutex
+	current *Engine
+)
+
+func init() {
+	opts.Store(&Options{AdBlock: true, SNI: true, BlockQUIC: true})
+	r := map[int]Rule{}
+	rules.Store(&r)
+	blocklist.Store(NewBlocklist())
+	onWifi.Store(true)
+}
+
+type flowKey struct {
+	proto    uint8
+	src, dst netip.AddrPort
+}
+
+type flow struct {
+	uid      int
+	last     atomic.Int64
+	sniDone  bool
+	blocked  int // a fixed block (QUIC, SNI); 0 if none
+	fwLogged bool
+	closing  atomic.Bool
+}
+
+type natKey struct {
+	proto  int
+	client netip.AddrPort
+}
+
+type natEntry struct {
+	upstream netip.Addr
+	at       int64
+}
+
+// Engine is one running VPN session.
+type Engine struct {
+	tun     *os.File
+	tunMu   sync.Mutex
+	sink    sink
+	wg      *wgSink
+	v6      bool
+	closed  atomic.Bool
+	done    chan struct{}
+	flowsMu sync.Mutex
+	flows   map[flowKey]*flow
+	namesMu sync.Mutex
+	names   map[netip.Addr]string
+	natMu   sync.Mutex
+	nat     map[natKey]natEntry
+}
+
+// Start runs the engine on a VPN interface. wgConfig is a WireGuard UAPI configuration;
+// empty means no tunnel. v6 tells whether IPv6 traffic may be forwarded.
+func Start(fd, mtu int, wgConfig string, v6 bool) error {
+	mu.Lock()
+	defer mu.Unlock()
+	if current != nil {
+		current.stop()
+		current = nil
+	}
+	if err := unix.SetNonblock(fd, true); err != nil {
+		unix.Close(fd)
+		return err
+	}
+	e := &Engine{
+		tun:   os.NewFile(uintptr(fd), "tun"),
+		v6:    v6,
+		done:  make(chan struct{}),
+		flows: map[flowKey]*flow{},
+		names: map[netip.Addr]string{},
+		nat:   map[natKey]natEntry{},
+	}
+	if mtu <= 0 {
+		mtu = 1500
+	}
+	if wgConfig != "" {
+		s, err := newWGSink(e, mtu, wgConfig)
+		if err != nil {
+			e.tun.Close()
+			return err
+		}
+		e.wg = s
+		e.sink = s
+	} else {
+		s, err := newDirectSink(e, mtu)
+		if err != nil {
+			e.tun.Close()
+			return err
+		}
+		e.sink = s
+	}
+	go e.readLoop()
+	go e.sweeper()
+	current = e
+	return nil
+}
+
+// Stop ends the running session.
+func Stop() {
+	mu.Lock()
+	defer mu.Unlock()
+	if current != nil {
+		current.stop()
+		current = nil
+	}
+}
+
+func (e *Engine) stop() {
+	if e.closed.Swap(true) {
+		return
+	}
+	close(e.done)
+	e.tun.Close()
+	e.sink.Close()
+}
+
+// SetOptions replaces the filter settings (JSON Options).
+func SetOptions(js string) error {
+	o := &Options{}
+	if err := json.Unmarshal([]byte(js), o); err != nil {
+		return err
+	}
+	opts.Store(o)
+	return nil
+}
+
+// SetRules replaces the app rules: {"10123":{"w":true,"m":false}, ...}.
+func SetRules(js string) error {
+	raw := map[string]Rule{}
+	if err := json.Unmarshal([]byte(js), &raw); err != nil {
+		return err
+	}
+	r := make(map[int]Rule, len(raw))
+	for k, v := range raw {
+		uid, err := strconv.Atoi(k)
+		if err != nil {
+			continue
+		}
+		if v.Wifi || v.Mobile {
+			r[uid] = v
+		}
+	}
+	rules.Store(&r)
+	return nil
+}
+
+// LoadBlocklist reads the given list files plus the user's own entries and makes them the
+// active block list. It returns the number of blocked entries.
+func LoadBlocklist(js string) (int, error) {
+	var in struct {
+		Files []string `json:"files"`
+		Block []string `json:"block"`
+		Allow []string `json:"allow"`
+	}
+	if err := json.Unmarshal([]byte(js), &in); err != nil {
+		return 0, err
+	}
+	b := NewBlocklist()
+	for _, f := range in.Files {
+		_ = b.AddFile(f)
+	}
+	for _, d := range in.Block {
+		b.BlockDomain(d)
+	}
+	for _, d := range in.Allow {
+		b.AllowDomain(d)
+	}
+	blocklist.Store(b)
+	return b.Size(), nil
+}
+
+// SetWifi tells whether the phone is on Wi-Fi (true) or mobile data (false).
+func SetWifi(wifi bool) { onWifi.Store(wifi) }
+
+// SetUIDFunc sets how connections are matched to apps.
+func SetUIDFunc(f UIDFunc) { uidFunc.Store(&f) }
+
+// Events returns the log entries after seq as JSON.
+func Events(since int64) string { return Log.since(since) }
+
+// Stats returns totals and per-app counters as JSON.
+func Stats() string { return Log.statsJSON() }
+
+// ClearLog empties the log and counters.
+func ClearLog() { Log.clear() }
+
+// Blocked tells whether a name is on the active block list (used by the app's "test a domain").
+func Blocked(name string) bool { return blocklist.Load().Blocked(name) }
+
+// WGStatus describes the tunnel as JSON.
+func WGStatus() string {
+	mu.Lock()
+	e := current
+	mu.Unlock()
+	st := map[string]any{"running": e != nil, "tunnel": false}
+	if e != nil && e.wg != nil {
+		st["tunnel"] = true
+		for k, v := range e.wg.status() {
+			st[k] = v
+		}
+	}
+	b, _ := json.Marshal(st)
+	return string(b)
+}
+
+// Running tells whether a session is active.
+func Running() bool {
+	mu.Lock()
+	defer mu.Unlock()
+	return current != nil
+}
+
+var errClosed = errors.New("closed")
+
+func (e *Engine) readLoop() {
+	buf := make([]byte, 65536)
+	for {
+		n, err := e.tun.Read(buf)
+		if err != nil {
+			if e.closed.Load() {
+				return
+			}
+			if errors.Is(err, os.ErrClosed) {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		if n == 0 {
+			continue
+		}
+		pkt := make([]byte, n)
+		copy(pkt, buf[:n])
+		e.outbound(pkt)
+	}
+}
+
+func (e *Engine) writeTun(pkt []byte) {
+	if e.closed.Load() {
+		return
+	}
+	e.tunMu.Lock()
+	_, _ = e.tun.Write(pkt)
+	e.tunMu.Unlock()
+}
+
+func lookupUID(p *packet) int {
+	f := uidFunc.Load()
+	if f == nil {
+		return -1
+	}
+	return (*f)(p.proto, p.srcAP(), p.dstAP())
+}
+
+func fwBlocked(uid int) bool {
+	if uid < 0 {
+		return false
+	}
+	r, ok := (*rules.Load())[uid]
+	if !ok {
+		return false
+	}
+	if onWifi.Load() {
+		return r.Wifi
+	}
+	return r.Mobile
+}
+
+func upstreamDNS() netip.Addr {
+	for _, s := range opts.Load().DNS {
+		if a, err := netip.ParseAddr(s); err == nil && a.Is4() {
+			return a
+		}
+	}
+	return netip.MustParseAddr("1.1.1.1")
+}
+
+func kindOf(proto int) string {
+	if proto == protoTCP {
+		return "tcp"
+	}
+	return "udp"
+}
+
+// outbound handles a packet from an app.
+func (e *Engine) outbound(pkt []byte) {
+	p, ok := parsePacket(pkt)
+	if !ok {
+		return
+	}
+	if p.ver == 6 && !e.v6 {
+		// No IPv6 in the tunnel: refuse quickly so apps use IPv4 (and nothing leaks).
+		if p.proto == protoTCP && p.tcpFlags&tcpRST == 0 && p.l4Len > 0 {
+			e.writeTun(buildRSTReply(&p))
+		}
+		return
+	}
+	if p.proto != protoTCP && p.proto != protoUDP || p.l4Len == 0 {
+		e.sink.Send(pkt)
+		return
+	}
+	if p.proto == protoUDP && p.dport == 53 {
+		e.dnsQuery(&p, pkt)
+		return
+	}
+	if p.dst == VirtualDNS {
+		if p.dport == 53 { // DNS over TCP: passed on unfiltered (rare, for large answers)
+			e.natOut(&p, pkt)
+			e.sink.Send(pkt)
+		} else {
+			// e.g. Android's "Private DNS: automatic" trying DNS-over-TLS on port 853: refuse at once
+			// so it falls back to normal (filtered) DNS without waiting.
+			e.refuse(&p, false)
+		}
+		return
+	}
+
+	key := flowKey{uint8(p.proto), p.srcAP(), p.dstAP()}
+	e.flowsMu.Lock()
+	f := e.flows[key]
+	e.flowsMu.Unlock()
+	if f == nil {
+		f = e.newFlow(&p, key)
+	}
+	f.last.Store(time.Now().Unix())
+
+	if f.blocked == 0 && fwBlocked(f.uid) {
+		if !f.fwLogged {
+			f.fwLogged = true
+			Log.add(Event{UID: f.uid, Kind: kindOf(p.proto), Host: e.nameOf(p.dst), Addr: p.dst.String(), Port: int(p.dport), Act: ActFirewall})
+		}
+		e.refuse(&p, false)
+		return
+	}
+	if f.blocked != 0 {
+		e.refuse(&p, false)
+		return
+	}
+	if p.proto == protoTCP && !f.sniDone && len(p.payload) > 0 {
+		f.sniDone = true
+		if sni := parseSNI(p.payload); sni != "" {
+			e.rememberName(p.dst, sni)
+			o := opts.Load()
+			if o.AdBlock && o.SNI && blocklist.Load().Blocked(sni) {
+				f.blocked = ActSNI
+				Log.add(Event{UID: f.uid, Kind: "tcp", Host: sni, Addr: p.dst.String(), Port: int(p.dport), Act: ActSNI})
+				e.refuse(&p, true)
+				return
+			}
+		}
+	}
+	if p.proto == protoTCP && p.tcpFlags&(tcpFIN|tcpRST) != 0 {
+		f.closing.Store(true)
+	}
+	Log.bytes(f.uid, len(pkt), 0)
+	e.sink.Send(pkt)
+}
+
+// refuse drops a packet; TCP gets a reset so the app stops at once. If started, the network
+// side of the connection is reset too.
+func (e *Engine) refuse(p *packet, started bool) {
+	if p.proto != protoTCP || p.tcpFlags&tcpRST != 0 {
+		return
+	}
+	e.writeTun(buildRSTReply(p))
+	if started {
+		e.sink.Send(buildRSTForward(p))
+	}
+}
+
+func (e *Engine) newFlow(p *packet, key flowKey) *flow {
+	f := &flow{uid: lookupUID(p)}
+	act := ActAllowed
+	switch {
+	case fwBlocked(f.uid):
+		act = ActFirewall
+		f.fwLogged = true
+	case p.proto == protoUDP && p.dport == 443 && opts.Load().BlockQUIC:
+		act = ActQUIC
+		f.blocked = ActQUIC
+	}
+	e.flowsMu.Lock()
+	e.flows[key] = f
+	e.flowsMu.Unlock()
+	Log.add(Event{UID: f.uid, Kind: kindOf(p.proto), Host: e.nameOf(p.dst), Addr: p.dst.String(), Port: int(p.dport), Act: act})
+	return f
+}
+
+func (e *Engine) dnsQuery(p *packet, pkt []byte) {
+	q, err := parseDNSQuery(p.payload)
+	if err != nil {
+		e.natOut(p, pkt)
+		e.sink.Send(pkt)
+		return
+	}
+	uid := lookupUID(p)
+	act := ActAllowed
+	if uid >= 10000 && fwBlocked(uid) {
+		act = ActFirewall
+	} else if opts.Load().AdBlock && blocklist.Load().Blocked(q.name) {
+		act = ActAd
+	}
+	Log.add(Event{UID: uid, Kind: "dns", Host: q.name, Act: act, QType: int(q.qtype)})
+	if act != ActAllowed {
+		resp := blockedDNSResponse(p.payload, q)
+		e.writeTun(buildUDP(p.dstAP(), p.srcAP(), resp))
+		return
+	}
+	e.natOut(p, pkt)
+	e.sink.Send(pkt)
+}
+
+// natOut sends queries for the virtual DNS server to the real one.
+func (e *Engine) natOut(p *packet, pkt []byte) {
+	if p.dst != VirtualDNS {
+		return
+	}
+	up := upstreamDNS()
+	setAddr(pkt, 4, false, up)
+	fixChecksums(pkt)
+	e.natMu.Lock()
+	e.nat[natKey{p.proto, p.srcAP()}] = natEntry{up, time.Now().Unix()}
+	e.natMu.Unlock()
+}
+
+// toTun handles a packet from the network to an app.
+func (e *Engine) toTun(pkt []byte) {
+	p, ok := parsePacket(pkt)
+	if ok && (p.proto == protoTCP || p.proto == protoUDP) && p.l4Len > 0 {
+		if p.sport == 53 {
+			if p.proto == protoUDP {
+				if name, addrs := dnsAnswers(p.payload); name != "" {
+					for _, a := range addrs {
+						e.rememberName(a, name)
+					}
+				}
+			}
+			e.natMu.Lock()
+			n, found := e.nat[natKey{p.proto, p.dstAP()}]
+			e.natMu.Unlock()
+			if found && n.upstream == p.src && p.ver == 4 {
+				setAddr(pkt, 4, true, VirtualDNS)
+				fixChecksums(pkt)
+			}
+		} else {
+			e.flowsMu.Lock()
+			f := e.flows[flowKey{uint8(p.proto), p.dstAP(), p.srcAP()}]
+			e.flowsMu.Unlock()
+			if f != nil {
+				Log.bytes(f.uid, 0, len(pkt))
+			}
+		}
+	}
+	e.writeTun(pkt)
+}
+
+func (e *Engine) rememberName(a netip.Addr, name string) {
+	e.namesMu.Lock()
+	if len(e.names) > 50000 {
+		e.names = map[netip.Addr]string{}
+	}
+	e.names[a] = name
+	e.namesMu.Unlock()
+}
+
+func (e *Engine) nameOf(a netip.Addr) string {
+	e.namesMu.Lock()
+	defer e.namesMu.Unlock()
+	return e.names[a]
+}
+
+func (e *Engine) sweeper() {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-e.done:
+			return
+		case <-t.C:
+		}
+		now := time.Now().Unix()
+		e.flowsMu.Lock()
+		for k, f := range e.flows {
+			idle := now - f.last.Load()
+			if f.closing.Load() && idle > 30 || k.proto == protoUDP && idle > 180 || idle > 1800 {
+				delete(e.flows, k)
+			}
+		}
+		e.flowsMu.Unlock()
+		e.natMu.Lock()
+		for k, n := range e.nat {
+			if now-n.at > 120 {
+				delete(e.nat, k)
+			}
+		}
+		e.natMu.Unlock()
+	}
+}

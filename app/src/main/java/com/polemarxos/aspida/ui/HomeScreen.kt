@@ -1,0 +1,208 @@
+package com.polemarxos.aspida.ui
+
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.polemarxos.aspida.engine.Apps
+import com.polemarxos.aspida.engine.AspidaVpnService
+import com.polemarxos.aspida.engine.Control
+import com.polemarxos.aspida.engine.LogEntry
+import com.polemarxos.aspida.engine.LogStore
+import com.polemarxos.aspida.engine.Store
+import com.polemarxos.aspida.engine.VpnState
+
+@Composable
+fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit) {
+    val ctx = LocalContext.current
+    val state by AspidaVpnService.state.collectAsState()
+    val totals by LogStore.totals.collectAsState()
+    val entries by LogStore.entries.collectAsState()
+    val tick by Store.changes.collectAsState()
+    val useTunnel = tick.let { Store.useTunnel }
+    val configName = Store.activeConfig
+    val hasConfigs = Store.configNames().isNotEmpty()
+    val on = state is VpnState.On
+    val busy = state is VpnState.Starting
+
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Aspida", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Settings") }
+        }
+
+        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+            PowerShield(on = on, busy = busy) {
+                if (on || busy) Control.stop(ctx) else onStart()
+            }
+        }
+        Text(
+            when (val s = state) {
+                is VpnState.On -> if (s.tunnel != null) "Protected · through WireGuard" else "Protected"
+                VpnState.Starting -> "Starting…"
+                is VpnState.Failed -> "Not protected"
+                VpnState.Off -> "Not protected · tap the shield"
+            },
+            Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.titleMedium,
+            color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        (state as? VpnState.Failed)?.let { f ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.ErrorOutline, null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                    Spacer(Modifier.size(10.dp))
+                    Text(f.message, color = MaterialTheme.colorScheme.onErrorContainer)
+                }
+            }
+        }
+
+        SectionCard {
+            SwitchRow(
+                "All traffic through WireGuard",
+                when {
+                    !hasConfigs -> "Import a WireGuard configuration first"
+                    useTunnel -> "Using \"$configName\". Nothing leaves the phone outside the tunnel."
+                    else -> "Off: the firewall and ad blocker work without a tunnel"
+                },
+                checked = useTunnel && hasConfigs,
+                enabled = hasConfigs,
+            ) {
+                Store.useTunnel = it
+                Control.applyOptions()
+                Control.restartIfRunning(ctx)
+            }
+            if (!hasConfigs) TextButton(onClick = { onTab(Tab.TUNNEL) }) { Text("Add a WireGuard configuration") }
+            SwitchRow("Ad blocking", "Ads and trackers in apps and browsers", Store.adBlock) {
+                Store.adBlock = it
+                Control.applyOptions()
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatTile("Ads blocked", formatCount(totals.adsBlocked), Modifier.weight(1f)) { onTab(Tab.LOG) }
+            StatTile("Connections blocked", formatCount(totals.fwBlocked + totals.quicBlocked), Modifier.weight(1f)) { onTab(Tab.LOG) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatTile("DNS lookups", formatCount(totals.dns), Modifier.weight(1f)) { onTab(Tab.LOG) }
+            StatTile("Data", "↑ ${formatBytes(totals.up)}\n↓ ${formatBytes(totals.down)}", Modifier.weight(1f)) { onTab(Tab.APPS) }
+        }
+
+        val blocked = entries.asSequence().filter { it.blocked }.take(6).toList()
+        if (blocked.isNotEmpty()) {
+            SectionCard("Recently blocked") {
+                for (e in blocked) BlockedRow(e)
+                TextButton(onClick = { onTab(Tab.LOG) }) { Text("Show the whole log") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PowerShield(on: Boolean, busy: Boolean, onClick: () -> Unit) {
+    val pulse = rememberInfiniteTransition(label = "pulse")
+    val scale by pulse.animateFloat(
+        1f, if (busy) 1.06f else 1f,
+        infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "scale",
+    )
+    val ring = if (on) Brush.linearGradient(listOf(Color(0xFFF5C76A), Color(0xFFB07A26)))
+    else Brush.linearGradient(listOf(Color(0xFF66748A), Color(0xFF3A4658)))
+    val field = if (on) Brush.radialGradient(listOf(Color(0xFF3478BF), Color(0xFF12345F)))
+    else Brush.radialGradient(listOf(Color(0xFF2A3546), Color(0xFF182230)))
+    Box(
+        Modifier.size(190.dp).scale(scale).clip(CircleShape).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val r = size.minDimension / 2
+            drawCircle(ring, r)
+            drawCircle(Color(0xFF2A1A06), r * 0.84f)
+            drawCircle(field, r * 0.80f, center = Offset(size.width / 2, size.height / 2))
+            drawCircle(Color.White.copy(alpha = 0.25f), r * 0.97f, style = Stroke(width = r * 0.02f))
+        }
+        Icon(
+            Icons.Default.PowerSettingsNew, if (on) "Turn off" else "Turn on",
+            Modifier.size(72.dp),
+            tint = if (on) Color(0xFFFFE08A) else Color(0xFF8E9AAD),
+        )
+    }
+}
+
+@Composable
+private fun StatTile(label: String, value: String, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
+            .clickable(onClick = onClick).padding(16.dp),
+    ) {
+        Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(2.dp))
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun BlockedRow(e: LogEntry) {
+    val pkg = Apps.forUid(e.uid).firstOrNull()?.pkg
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        AppIcon(pkg, 32.dp)
+        Spacer(Modifier.size(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(e.host.ifEmpty { "${e.addr}:${e.port}" }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "${Apps.name(e.uid)} · ${LogEntry.reason(e.act)}", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(timeAgo(e.time), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}

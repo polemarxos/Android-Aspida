@@ -1,0 +1,116 @@
+package com.polemarxos.aspida.engine
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** One line of the connection log. [act] is one of the ACT_ constants. */
+data class LogEntry(
+    val seq: Long,
+    val time: Long,
+    val uid: Int,
+    val kind: String,
+    val host: String,
+    val addr: String,
+    val port: Int,
+    val act: Int,
+    val qtype: Int,
+) {
+    val blocked get() = act != ACT_ALLOWED
+    val isDns get() = kind == "dns"
+
+    companion object {
+        const val ACT_ALLOWED = 0
+        const val ACT_FIREWALL = 1
+        const val ACT_AD = 2
+        const val ACT_QUIC = 3
+        const val ACT_SNI = 4
+
+        fun reason(act: Int) = when (act) {
+            ACT_ALLOWED -> "Allowed"
+            ACT_FIREWALL -> "App blocked"
+            ACT_AD -> "Ad / tracker"
+            ACT_QUIC -> "QUIC blocked"
+            ACT_SNI -> "HTTPS ad server"
+            else -> "Blocked"
+        }
+
+        fun qtypeName(q: Int) = when (q) {
+            1 -> "A"; 28 -> "AAAA"; 5 -> "CNAME"; 65 -> "HTTPS"; 64 -> "SVCB"; 15 -> "MX"; 16 -> "TXT"; 12 -> "PTR"; 33 -> "SRV"
+            0 -> ""; else -> "type $q"
+        }
+    }
+}
+
+data class AppStats(val allowed: Long, val blocked: Long, val up: Long, val down: Long, val last: Long)
+
+data class Totals(
+    val dns: Long = 0, val dnsBlocked: Long = 0, val conns: Long = 0, val fwBlocked: Long = 0,
+    val sniBlocked: Long = 0, val quicBlocked: Long = 0, val up: Long = 0, val down: Long = 0,
+) {
+    val adsBlocked get() = dnsBlocked + sniBlocked
+}
+
+/** Keeps the newest log lines and counters, read from the engine. Parsing is plain org.json (unit tested). */
+object LogStore {
+    const val MAX = 3000
+
+    private val _entries = MutableStateFlow<List<LogEntry>>(emptyList())
+    /** Newest first. */
+    val entries: StateFlow<List<LogEntry>> = _entries
+    private val _totals = MutableStateFlow(Totals())
+    val totals: StateFlow<Totals> = _totals
+    private val _apps = MutableStateFlow<Map<Int, AppStats>>(emptyMap())
+    val apps: StateFlow<Map<Int, AppStats>> = _apps
+
+    private var lastSeq = 0L
+
+    /** Reads what is new from the engine. */
+    fun poll() {
+        if (!Native.available()) return
+        val fresh = parseEvents(Native.events(lastSeq))
+        if (fresh.isNotEmpty()) {
+            lastSeq = fresh.last().seq
+            _entries.value = (fresh.asReversed() + _entries.value).take(MAX)
+        }
+        val (t, a) = parseStats(Native.stats())
+        _totals.value = t
+        _apps.value = a
+    }
+
+    fun clear() {
+        if (Native.available()) Native.clearLog()
+        _entries.value = emptyList()
+        _totals.value = Totals()
+        _apps.value = emptyMap()
+    }
+
+    fun parseEvents(json: String): List<LogEntry> {
+        val arr = runCatching { JSONArray(json) }.getOrNull() ?: return emptyList()
+        return (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            LogEntry(
+                seq = o.optLong("s"), time = o.optLong("t"), uid = o.optInt("u", -1), kind = o.optString("k"),
+                host = o.optString("h"), addr = o.optString("a"), port = o.optInt("p"), act = o.optInt("x"), qtype = o.optInt("q"),
+            )
+        }
+    }
+
+    fun parseStats(json: String): Pair<Totals, Map<Int, AppStats>> {
+        val o = runCatching { JSONObject(json) }.getOrNull() ?: return Totals() to emptyMap()
+        val t = o.optJSONObject("totals") ?: JSONObject()
+        val totals = Totals(
+            t.optLong("dns"), t.optLong("dnsBlocked"), t.optLong("conns"), t.optLong("fwBlocked"),
+            t.optLong("sniBlocked"), t.optLong("quicBlocked"), t.optLong("up"), t.optLong("down"),
+        )
+        val apps = HashMap<Int, AppStats>()
+        o.optJSONObject("apps")?.let { a ->
+            for (k in a.keys()) {
+                val s = a.getJSONObject(k)
+                apps[k.toInt()] = AppStats(s.optLong("allowed"), s.optLong("blocked"), s.optLong("up"), s.optLong("down"), s.optLong("last"))
+            }
+        }
+        return totals to apps
+    }
+}
