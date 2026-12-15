@@ -207,7 +207,7 @@ private fun AppDetail(app: AppInfo, rule: AppRule, st: AppStats?, onRule: (AppRu
         SwitchRow("Block on mobile data", null, rule.mobile, enabled = !rule.bypass) { onRule(rule.copy(mobile = it)) }
         SwitchRow(
             "Skip the VPN",
-            "The app goes straight to the internet: no firewall, no ad blocking and no WireGuard. For apps that refuse to work with a VPN.",
+            "The app goes straight to the internet: no firewall, no ad blocking and no WireGuard. For apps that refuse to work with a VPN. With \"Block connections without VPN\" on in Android, such apps get no internet at all.",
             rule.bypass,
         ) { onRule(rule.copy(bypass = it)) }
         OutlinedButton(onClick = onLog) { Text("Show this app's connections") }

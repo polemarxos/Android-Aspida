@@ -66,7 +66,11 @@ object LogStore {
 
     private var lastSeq = 0L
 
+    /** The app is on screen: the log is read every second, otherwise every few seconds. */
+    @Volatile var uiVisible = false
+
     /** Reads what is new from the engine. */
+    @Synchronized
     fun poll() {
         if (!Native.available()) return
         val fresh = parseEvents(Native.events(lastSeq))
@@ -79,6 +83,7 @@ object LogStore {
         _apps.value = a
     }
 
+    @Synchronized
     fun clear() {
         if (Native.available()) Native.clearLog()
         _entries.value = emptyList()

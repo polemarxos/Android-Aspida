@@ -44,10 +44,13 @@ object Apps {
         _apps.value = list
     }
 
-    fun forUid(uid: Int): List<AppInfo> = byUid[uid].orEmpty()
+    /** The same app in another user (Xiaomi dual apps, second space, work profile) has UID user × 100000 + app id. */
+    private fun appId(uid: Int) = if (uid < 0) uid else uid % 100000
+
+    fun forUid(uid: Int): List<AppInfo> = byUid[appId(uid)].orEmpty()
 
     /** A readable name for a UID. */
-    fun name(uid: Int): String = when (uid) {
+    fun name(uid: Int): String = when (val id = appId(uid)) {
         -1 -> "Unknown"
         0 -> "Root"
         1000 -> "Android system"
@@ -59,8 +62,9 @@ object Apps {
         1052 -> "Network stack"
         1073 -> "Network stack"
         9999 -> "Nobody"
-        else -> byUid[uid]?.let { apps ->
-            if (apps.size == 1) apps[0].label else apps.minBy { it.label.length }.label + " (+${apps.size - 1})"
+        else -> byUid[id]?.let { apps ->
+            val label = if (apps.size == 1) apps[0].label else apps.minBy { it.label.length }.label + " (+${apps.size - 1})"
+            if (uid >= 100000) "$label (user ${uid / 100000})" else label
         } ?: "App $uid"
     }
 

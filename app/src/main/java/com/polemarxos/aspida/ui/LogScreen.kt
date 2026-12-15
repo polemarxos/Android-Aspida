@@ -59,6 +59,7 @@ fun LogScreen(uidFilter: MutableState<Int?>) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val entries by LogStore.entries.collectAsState()
+    val listTotal by Blocklists.total.collectAsState()
     var filter by rememberSaveable { mutableStateOf(LogFilter.ALL) }
     var query by rememberSaveable { mutableStateOf("") }
     var selected by remember { mutableStateOf<LogEntry?>(null) }
@@ -131,7 +132,7 @@ fun LogScreen(uidFilter: MutableState<Int?>) {
                     if (e.isDns) Text("DNS lookup ${LogEntry.qtypeName(e.qtype)}")
                     else Text("${e.kind.uppercase()} to ${e.addr} port ${e.port}")
                     Text("Time: ${clock(e.time)}")
-                    if (name.isNotEmpty()) Text(if (Blocklists.total.value > 0 && com.polemarxos.aspida.engine.Native.available() && com.polemarxos.aspida.engine.Native.isBlocked(name)) "This name is on the block list." else "This name is not blocked.")
+                    if (name.isNotEmpty()) Text(if (listTotal > 0 && com.polemarxos.aspida.engine.Native.available() && com.polemarxos.aspida.engine.Native.isBlocked(name)) "This name is on the block list." else "This name is not blocked.")
                 }
             },
             confirmButton = {

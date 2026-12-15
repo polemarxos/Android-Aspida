@@ -141,6 +141,74 @@ func TestChecksums(t *testing.T) {
 	}
 }
 
+func clientHello(t *testing.T, name string) []byte {
+	a, b := net.Pipe()
+	go func() {
+		// Many ALPN names make the hello bigger than one packet, like a modern browser's.
+		protos := []string{}
+		for i := 0; i < 60; i++ {
+			protos = append(protos, fmt.Sprintf("proto-%02d-%s", i, strings.Repeat("x", 20)))
+		}
+		c := tls.Client(a, &tls.Config{ServerName: name, InsecureSkipVerify: true, NextProtos: protos})
+		c.Handshake()
+	}()
+	buf := make([]byte, 65536)
+	n, _ := io.ReadAtLeast(b, buf, 5)
+	need := 5 + int(binary.BigEndian.Uint16(buf[3:5]))
+	for n < need {
+		m, err := b.Read(buf[n:])
+		if err != nil {
+			break
+		}
+		n += m
+	}
+	a.Close()
+	b.Close()
+	return buf[:n]
+}
+
+func TestSNIOverSegments(t *testing.T) {
+	hello := clientHello(t, "ads.example.com")
+	if len(hello) < 1500 {
+		t.Fatalf("hello only %d bytes", len(hello))
+	}
+	// In three segments, with a retransmission of the first.
+	f := &flow{}
+	segs := []struct {
+		off, end int
+	}{{0, 40}, {0, 40}, {40, 1000}, {1000, len(hello)}}
+	var sni string
+	var done bool
+	for _, s := range segs {
+		p := &packet{seq: 1000 + uint32(s.off), payload: hello[s.off:s.end]}
+		sni, done = f.feedHello(p)
+		if done {
+			break
+		}
+	}
+	if !done || sni != "ads.example.com" {
+		t.Fatalf("sni %q done %v", sni, done)
+	}
+	// Not TLS: done at once.
+	if _, done := (&flow{}).feedHello(&packet{payload: []byte("GET / HTTP/1.1")}); !done {
+		t.Fatal("plain HTTP not done")
+	}
+}
+
+func TestSafeHost(t *testing.T) {
+	if safeHost("Ads.example.com") != "Ads.example.com" || safeHost("a\x00b\xf0\x9f\x98\x80.com") != "a?b????.com" {
+		t.Fatal(safeHost("a\x00b\xf0\x9f\x98\x80.com"))
+	}
+}
+
+func TestOtherUserRules(t *testing.T) {
+	resetState(10123)
+	SetRules(`{"10123":{"w":true,"m":true}}`)
+	if !fwBlocked(10123) || !fwBlocked(99910123) || fwBlocked(10124) {
+		t.Fatal("rules for app id")
+	}
+}
+
 // ---- end-to-end tests ----
 
 // phone is a user-space TCP/IP stack standing in for the apps: its packets go through a
@@ -288,7 +356,12 @@ func TestDirectMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tc := tls.Client(c, &tls.Config{ServerName: "ads.example.com", InsecureSkipVerify: true})
+	big := []string{}
+	for i := 0; i < 60; i++ {
+		big = append(big, fmt.Sprintf("proto-%02d-%s", i, strings.Repeat("x", 20)))
+	}
+	// A ClientHello larger than one packet, as modern browsers send.
+	tc := tls.Client(c, &tls.Config{ServerName: "ads.example.com", InsecureSkipVerify: true, NextProtos: big})
 	tc.SetDeadline(time.Now().Add(5 * time.Second))
 	if err := tc.Handshake(); err == nil {
 		t.Fatal("TLS to blocked SNI succeeded")

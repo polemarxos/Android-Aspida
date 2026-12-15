@@ -162,11 +162,15 @@ class AspidaVpnService : VpnService() {
     private fun startPolling() {
         if (pollJob?.isActive == true) return
         pollJob = scope.launch {
-            var n = 0
+            var lastNotif = 0L
             while (isActive) {
                 LogStore.poll()
-                if (n++ % 10 == 0) updateNotification()
-                delay(1000)
+                val now = System.currentTimeMillis()
+                if (now - lastNotif >= 10_000) {
+                    lastNotif = now
+                    updateNotification()
+                }
+                delay(if (LogStore.uiVisible) 1000 else 5000)
             }
         }
     }

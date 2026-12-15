@@ -2,6 +2,7 @@ package com.polemarxos.aspida.engine
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.mutableIntStateOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
@@ -29,16 +30,28 @@ object Store {
     private val _changes = MutableStateFlow(0)
     val changes: StateFlow<Int> = _changes
 
+    /**
+     * Read by every getter: a screen that shows a setting is redrawn when any setting changes, also inside
+     * cards and lists that Compose would otherwise skip.
+     */
+    private val version = mutableIntStateOf(0)
+    private val sp: SharedPreferences
+        get() {
+            version.intValue
+            return p
+        }
+
     fun init(ctx: Context) {
         p = ctx.getSharedPreferences("aspida", Context.MODE_PRIVATE)
         dir = File(ctx.filesDir, "wireguard").apply { mkdirs() }
     }
 
     private fun changed() {
+        version.intValue++
         _changes.value++
     }
 
-    private fun bool(key: String, def: Boolean) = p.getBoolean(key, def)
+    private fun bool(key: String, def: Boolean) = sp.getBoolean(key, def)
     private fun setBool(key: String, v: Boolean) {
         p.edit().putBoolean(key, v).apply(); changed()
     }
@@ -53,7 +66,7 @@ object Store {
         set(v) = setBool("useTunnel", v)
 
     var activeConfig: String
-        get() = p.getString("activeConfig", "") ?: ""
+        get() = sp.getString("activeConfig", "") ?: ""
         set(v) {
             p.edit().putString("activeConfig", v).apply(); changed()
         }
@@ -71,13 +84,13 @@ object Store {
         set(v) = setBool("blockQuic", v)
 
     var dnsChoice: DnsChoice
-        get() = runCatching { DnsChoice.valueOf(p.getString("dns", "") ?: "") }.getOrDefault(DnsChoice.TUNNEL)
+        get() = runCatching { DnsChoice.valueOf(sp.getString("dns", "") ?: "") }.getOrDefault(DnsChoice.TUNNEL)
         set(v) {
             p.edit().putString("dns", v.name).apply(); changed()
         }
 
     var customDns: String
-        get() = p.getString("customDns", "") ?: ""
+        get() = sp.getString("customDns", "") ?: ""
         set(v) {
             p.edit().putString("customDns", v.trim()).apply(); changed()
         }
@@ -96,7 +109,7 @@ object Store {
         set(v) = setBool("blockNew", v)
 
     var theme: String
-        get() = p.getString("theme", "system") ?: "system"
+        get() = sp.getString("theme", "system") ?: "system"
         set(v) {
             p.edit().putString("theme", v).apply(); changed()
         }
@@ -112,7 +125,7 @@ object Store {
     // ---- app rules (by package name, since a reinstalled app gets a new UID) ----
 
     fun rules(): Map<String, AppRule> {
-        val o = JSONObject(p.getString("rules", "{}") ?: "{}")
+        val o = JSONObject(sp.getString("rules", "{}") ?: "{}")
         return o.keys().asSequence().associateWith { k ->
             val r = o.getJSONObject(k)
             AppRule(r.optBoolean("w"), r.optBoolean("m"), r.optBoolean("b"))
@@ -122,7 +135,7 @@ object Store {
     fun setRule(pkg: String, rule: AppRule) = setRules(mapOf(pkg to rule))
 
     fun setRules(changes: Map<String, AppRule>) {
-        val o = JSONObject(p.getString("rules", "{}") ?: "{}")
+        val o = JSONObject(sp.getString("rules", "{}") ?: "{}")
         for ((pkg, rule) in changes) {
             if (rule.isDefault) o.remove(pkg)
             else o.put(pkg, JSONObject().put("w", rule.wifi).put("m", rule.mobile).put("b", rule.bypass))
@@ -135,12 +148,12 @@ object Store {
 
     fun listEnabled(id: String, def: Boolean) = bool("list.$id", def)
     fun setListEnabled(id: String, v: Boolean) = setBool("list.$id", v)
-    fun listInfo(id: String): Pair<Long, Int> = p.getLong("listTime.$id", 0) to p.getInt("listCount.$id", 0)
+    fun listInfo(id: String): Pair<Long, Int> = sp.getLong("listTime.$id", 0) to sp.getInt("listCount.$id", 0)
     fun setListInfo(id: String, time: Long, count: Int) {
         p.edit().putLong("listTime.$id", time).putInt("listCount.$id", count).apply(); changed()
     }
 
-    private fun lines(key: String) = (p.getString(key, "") ?: "").lines().map { it.trim() }.filter { it.isNotEmpty() }
+    private fun lines(key: String) = (sp.getString(key, "") ?: "").lines().map { it.trim() }.filter { it.isNotEmpty() }
     private fun setLines(key: String, v: List<String>) {
         p.edit().putString(key, v.distinct().joinToString("\n")).apply(); changed()
     }
@@ -155,15 +168,19 @@ object Store {
 
     // ---- WireGuard configurations (files) ----
 
-    fun configNames(): List<String> = dir.listFiles { f -> f.name.endsWith(".conf") }
+    fun configNames(): List<String> = sp.let { dir }.listFiles { f -> f.name.endsWith(".conf") }
         ?.map { it.name.removeSuffix(".conf") }?.sortedBy { it.lowercase() } ?: emptyList()
 
-    fun configText(name: String): String? = File(dir, "$name.conf").takeIf { it.exists() }?.readText()
+    fun configText(name: String): String? = sp.let { File(dir, "$name.conf") }.takeIf { it.exists() }?.readText()
 
     /** Saves a configuration (after checking it); returns the name used. */
     fun saveConfig(name: String, text: String): String {
         WgConfig.parse(text)
-        val clean = name.replace(Regex("[^A-Za-z0-9 _.-]"), "_").trim().take(40).ifEmpty { "tunnel" }
+        val base = name.replace(Regex("[^A-Za-z0-9 _.-]"), "_").trim().take(40).ifEmpty { "tunnel" }
+        // Never overwrite another configuration: "home", "home 2", "home 3", …
+        var clean = base
+        var n = 2
+        while (File(dir, "$clean.conf").let { it.exists() && it.readText() != text }) clean = "$base ${n++}"
         File(dir, "$clean.conf").writeText(text)
         if (activeConfig.isEmpty() || configText(activeConfig) == null) activeConfig = clean
         changed()

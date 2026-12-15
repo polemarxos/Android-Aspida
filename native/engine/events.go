@@ -71,7 +71,30 @@ func (l *eventLog) app(uid int) *appStats {
 	return a
 }
 
+// safeHost keeps only the characters a host name can have: names come from the network and
+// end up in a Java string, which must not get arbitrary bytes.
+func safeHost(h string) string {
+	if len(h) > 253 {
+		h = h[:253]
+	}
+	for i := 0; i < len(h); i++ {
+		c := h[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_' || c == ':') {
+			b := []byte(h)
+			for j := i; j < len(b); j++ {
+				c := b[j]
+				if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_' || c == ':') {
+					b[j] = '?'
+				}
+			}
+			return string(b)
+		}
+	}
+	return h
+}
+
 func (l *eventLog) add(e Event) {
+	e.Host = safeHost(e.Host)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	e.Seq = l.next

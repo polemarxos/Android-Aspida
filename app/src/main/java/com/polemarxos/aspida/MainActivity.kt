@@ -16,6 +16,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import com.polemarxos.aspida.engine.Control
+import com.polemarxos.aspida.engine.LogStore
+import kotlinx.coroutines.launch
 import com.polemarxos.aspida.engine.Store
 import com.polemarxos.aspida.ui.AspidaTheme
 import com.polemarxos.aspida.ui.MainScreen
@@ -33,7 +35,8 @@ class MainActivity : ComponentActivity() {
         else Toast.makeText(this, "Aspida needs the VPN permission to protect the phone", Toast.LENGTH_LONG).show()
     }
 
-    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    // The notification question comes first, then the VPN question (two system dialogs at once can get lost).
+    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { askVpn() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -47,6 +50,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        LogStore.uiVisible = true
+        App.scope.launch { LogStore.poll() }
+    }
+
+    override fun onStop() {
+        LogStore.uiVisible = false
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
@@ -55,10 +69,19 @@ class MainActivity : ComponentActivity() {
     /** Turns protection on, asking for the VPN (and notification) permission first if needed. */
     fun requestStart() {
         if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !notifAsked
         ) {
+            notifAsked = true
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
         }
+        askVpn()
+    }
+
+    private var notifAsked = false
+
+    private fun askVpn() {
         val ask = Control.permissionIntent(this)
         if (ask != null) {
             try {
@@ -88,8 +111,15 @@ class MainActivity : ComponentActivity() {
 
     fun readUri(uri: Uri): String? = try {
         contentResolver.openInputStream(uri)?.use { s ->
-            val bytes = s.readNBytes(256 * 1024)
-            String(bytes)
+            // A configuration is a few hundred bytes; read at most 256 KB (readNBytes needs Android 13).
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            while (out.size() < 256 * 1024) {
+                val n = s.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+            }
+            out.toString(Charsets.UTF_8.name())
         }
     } catch (_: Exception) {
         null

@@ -6,8 +6,10 @@
 package engine
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"os"
 	"strconv"
@@ -77,6 +79,41 @@ type flow struct {
 	blocked  int // a fixed block (QUIC, SNI); 0 if none
 	fwLogged bool
 	closing  atomic.Bool
+
+	// The TLS ClientHello is collected over up to a few segments: modern browsers send one
+	// larger than a packet, and the server name may be in the second part.
+	hello     []byte
+	helloNext uint32
+	helloSeen int
+}
+
+// feedHello adds a TCP segment to the ClientHello being collected. done means no more
+// segments are needed; sni is the server name if one was found.
+func (f *flow) feedHello(p *packet) (sni string, done bool) {
+	f.helloSeen++
+	if f.hello == nil {
+		if p.payload[0] != 22 { // not a TLS handshake record
+			return "", true
+		}
+		f.helloNext = p.seq
+	}
+	if p.seq == f.helloNext {
+		f.hello = append(f.hello, p.payload...)
+		f.helloNext += uint32(len(p.payload))
+	}
+	if len(f.hello) >= 5 {
+		need := 5 + int(binary.BigEndian.Uint16(f.hello[3:5]))
+		if len(f.hello) >= need || len(f.hello) > 32*1024 {
+			sni = parseSNI(f.hello)
+			f.hello = nil
+			return sni, true
+		}
+	}
+	if f.helloSeen >= 8 { // lost or out of order: give up on this connection
+		f.hello = nil
+		return "", true
+	}
+	return "", false
 }
 
 type natKey struct {
@@ -288,7 +325,7 @@ func (e *Engine) readLoop() {
 		}
 		pkt := make([]byte, n)
 		copy(pkt, buf[:n])
-		e.outbound(pkt)
+		e.safely(func() { e.outbound(pkt) })
 	}
 }
 
@@ -313,7 +350,8 @@ func fwBlocked(uid int) bool {
 	if uid < 0 {
 		return false
 	}
-	r, ok := (*rules.Load())[uid]
+	// Apps in other users (dual apps, second space, work profile) have UID user*100000 + app id.
+	r, ok := (*rules.Load())[uid%100000]
 	if !ok {
 		return false
 	}
@@ -394,8 +432,9 @@ func (e *Engine) outbound(pkt []byte) {
 		return
 	}
 	if p.proto == protoTCP && !f.sniDone && len(p.payload) > 0 {
-		f.sniDone = true
-		if sni := parseSNI(p.payload); sni != "" {
+		sni, done := f.feedHello(&p)
+		f.sniDone = done
+		if sni != "" {
 			e.rememberName(p.dst, sni)
 			o := opts.Load()
 			if o.AdBlock && o.SNI && blocklist.Load().Blocked(sni) {
@@ -452,7 +491,7 @@ func (e *Engine) dnsQuery(p *packet, pkt []byte) {
 	}
 	uid := lookupUID(p)
 	act := ActAllowed
-	if uid >= 10000 && fwBlocked(uid) {
+	if uid%100000 >= 10000 && fwBlocked(uid) {
 		act = ActFirewall
 	} else if opts.Load().AdBlock && blocklist.Load().Blocked(q.name) {
 		act = ActAd
@@ -480,8 +519,25 @@ func (e *Engine) natOut(p *packet, pkt []byte) {
 	e.natMu.Unlock()
 }
 
+// safely runs f; a bug in handling one odd packet must not take the whole app down.
+func (e *Engine) safely(f func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			lastPanic.Store(fmt.Sprint(r))
+		}
+	}()
+	f()
+}
+
+var lastPanic atomic.Value
+
 // toTun handles a packet from the network to an app.
 func (e *Engine) toTun(pkt []byte) {
+	defer func() {
+		if r := recover(); r != nil {
+			lastPanic.Store(fmt.Sprint(r))
+		}
+	}()
 	p, ok := parsePacket(pkt)
 	if ok && (p.proto == protoTCP || p.proto == protoUDP) && p.l4Len > 0 {
 		if p.sport == 53 {

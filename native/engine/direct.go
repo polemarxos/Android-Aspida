@@ -102,7 +102,7 @@ func (d *directSink) outLoop() {
 		b := append([]byte(nil), v.AsSlice()...)
 		v.Release()
 		pkt.DecRef()
-		d.e.toTun(b)
+		d.e.toTun(b) // recovers from panics itself
 	}
 }
 
