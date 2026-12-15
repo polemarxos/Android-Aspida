@@ -74,7 +74,9 @@ def main():
     apps_path = os.path.join(store, "apps.json")
     raw = open(apps_path, encoding="utf-8").read()
     apps = json.loads(raw)
-    if json.dumps(apps, indent=2, ensure_ascii=False) + "\n" != raw:
+    # Keep the file exactly as other publishers write it (with or without a newline at the end).
+    tail = "\n" if raw.endswith("\n") else ""
+    if json.dumps(apps, indent=2, ensure_ascii=False) + tail != raw:
         sys.exit("apps.json is not in the expected format – not touching it")
     entry = next((x for x in apps if x.get("id") == ID), None)
     if entry is not None:
@@ -146,7 +148,7 @@ def main():
         entry["versionName"] = name
         entry.update(listing)  # this app's own listing text (name, genre, description)
     with open(apps_path, "w", encoding="utf-8") as f:
-        f.write(json.dumps(apps, indent=2, ensure_ascii=False) + "\n")
+        f.write(json.dumps(apps, indent=2, ensure_ascii=False) + tail)
 
     files = [f"{ID}.apk", f"Icons/{ID}.png", f"Images/{ID}", f"changelogs/{ID}.json", f"sources/{ID}-source.zip", "apps.json"]
     sh("git", "add", "--", *files, cwd=store)
