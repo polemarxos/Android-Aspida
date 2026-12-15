@@ -1,5 +1,8 @@
 # Changes
 
+## 1.4.7
+- Home: the "Connections blocked" tile is now called "Apps blocked" (connections stopped because you blocked an app in Apps).
+
 ## 1.4.6
 - **WireGuard reconnects by itself** when its connection dies silently (no handshake for 4 minutes while sending, or much sent and nothing coming back for a minute). The debug log's history shows when and why.
 - Debug log: a burst of unanswered DNS lookups is now one line, so other problems stay visible.
