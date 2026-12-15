@@ -17,6 +17,7 @@ object Control {
             .put("sni", Store.sniBlock)
             .put("blockQuic", Store.blockQuic)
             .put("pathMtu", Tunnel.pathMtu)
+            .put("netIpv6", Tunnel.networkIpv6)
             .put("dns", JSONArray(Store.upstreamDns(tunnel)))
         Native.setOptions(o.toString())
     }

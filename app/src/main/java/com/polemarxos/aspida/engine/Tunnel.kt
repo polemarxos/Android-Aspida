@@ -8,6 +8,8 @@ object Tunnel {
     @Volatile var ssid: String? = null
     /** MTU of the real network (0: unknown); the engine fits tunnel packets into it. */
     @Volatile var pathMtu = 0
+    /** Whether the real network has IPv6 (apps that skip the tunnel can use it only then). */
+    @Volatile var networkIpv6 = false
 
     /** For the store screenshots only: a WireGuard status to show instead of the engine's. */
     @Volatile internal var demoStatus: String? = null

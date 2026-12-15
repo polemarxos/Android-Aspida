@@ -79,3 +79,22 @@ func TestMSSClamp(t *testing.T) {
 		}
 	}
 }
+
+func TestIPv6PerPath(t *testing.T) {
+	defer SetRoutes(`{"mode":0}`)
+	defer SetOptions(`{"adblock":true,"sni":true}`)
+	SetRoutes(`{"mode":2,"uids":[10300]}`) // 10300 skips the tunnel
+	e := &Engine{v6: true, wg: &wgSink{}}
+	SetOptions(`{"netIpv6":false}`)
+	if !e.ipv6For(10301) || e.ipv6For(10300) {
+		t.Fatal("network without IPv6: tunnel apps keep it, others don't")
+	}
+	SetOptions(`{"netIpv6":true}`)
+	if !e.ipv6For(10300) {
+		t.Fatal("network with IPv6")
+	}
+	e.v6 = false
+	if e.ipv6For(10301) {
+		t.Fatal("server without IPv6")
+	}
+}

@@ -1,5 +1,11 @@
 # Changes
 
+## 1.3.9
+- **Wi-Fi off → mobile data:** if no network takes over within 3 seconds, Aspida asks Android for mobile data. It also checks every few seconds that the VPN is built on the network the phone really uses, and rebuilds it if a switch was missed.
+- Apps that skip the tunnel no longer try IPv6 on a network without IPv6 (Google Play was failing many times before using IPv4).
+- The network's packet size and IPv6 are followed live when they change.
+- The debug log now lists network changes (Wi-Fi, mobile data, lost) with the time.
+
 ## 1.3.8
 - **Fixed: no internet through WireGuard on some mobile networks.** Your debug log showed it: the mobile network only takes smaller packets (MTU 1280), so big packets from the tunnel were refused while WireGuard still looked connected. Aspida now fits the tunnel's packets to the network: web connections use smaller pieces, and anything still too big is split instead of dropped.
 - The debug log shows the network's MTU too.

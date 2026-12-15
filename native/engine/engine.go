@@ -30,6 +30,7 @@ type Options struct {
 	SNI       bool     `json:"sni"`
 	BlockQUIC bool     `json:"blockQuic"`
 	PathMTU   int      `json:"pathMtu"` // MTU of the real network (0: unknown)
+	NetIPv6   bool     `json:"netIpv6"` // the real network has IPv6 (for apps outside the tunnel)
 	DNS       []string `json:"dns"`
 	// Log records each connection and DNS lookup; when off only the counters are kept.
 	Log bool `json:"log"`
@@ -501,6 +502,13 @@ func (e *Engine) outbound(pkt []byte) {
 	}
 	f.last.Store(time.Now().Unix())
 
+	if p.ver == 6 && !f.tunnel && e.wg != nil && !opts.Load().NetIPv6 {
+		// Outside the tunnel, on a network without IPv6: refuse at once instead of trying.
+		diag.v6Refused.Add(1)
+		e.refuse(&p, nil)
+		return
+	}
+
 	if f.blocked == 0 && fwBlocked(f.uid) {
 		if !f.fwLogged {
 			f.fwLogged = true
@@ -623,14 +631,14 @@ func (e *Engine) dnsQuery(p *packet, pkt []byte) {
 		e.writeTun(buildUDP(p.dstAP(), p.srcAP(), nxdomainResponse(p.payload, q)))
 		return
 	}
-	if q.qtype == dnsTypeAAAA && !e.v6 {
-		// No IPv6 here: no IPv6 addresses either, so apps connect over IPv4 straight away
-		// instead of trying IPv6 first.
+	uid := lookupUID(p)
+	if q.qtype == dnsTypeAAAA && !e.ipv6For(uid) {
+		// No IPv6 on this app's way out: no IPv6 addresses either, so it connects over IPv4
+		// straight away instead of trying IPv6 first.
 		diag.aaaaSkipped.Add(1)
 		e.writeTun(buildUDP(p.dstAP(), p.srcAP(), noAnswerResponse(p.payload, q)))
 		return
 	}
-	uid := lookupUID(p)
 	act := ActAllowed
 	if uid%100000 >= 10000 && fwBlocked(uid) {
 		act = ActFirewall
@@ -762,4 +770,16 @@ func (e *Engine) nameOrAddr(a netip.AddrPort) string {
 		return safeHost(n) + " (" + a.String() + ")"
 	}
 	return a.String()
+}
+
+// ipv6For tells whether an app's traffic can use IPv6: through the tunnel if the server has it,
+// outside the tunnel if the real network has it.
+func (e *Engine) ipv6For(uid int) bool {
+	if !e.v6 {
+		return false
+	}
+	if e.wg != nil && !viaTunnel(uid) {
+		return opts.Load().NetIPv6
+	}
+	return true
 }
