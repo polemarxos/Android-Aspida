@@ -1,5 +1,8 @@
 # Changes
 
+## 1.3.11
+- Fixed: Android sometimes reported Aspida's own VPN as the "main network". Aspida followed it, so it kept using mobile data's packet size on Wi-Fi and could tell Android the VPN runs over itself. It now ignores its own VPN and follows only Wi-Fi or mobile data.
+
 ## 1.3.10
 - Aspida now follows only Android's "main network" updates when deciding to rebuild the VPN. The extra check added in 1.3.9 could disagree with them and move the VPN back to mobile data right after Wi-Fi connected; it is removed.
 - The debug log lists every network the phone has (Wi-Fi, mobile data) with Android's own "working" check, and which one Aspida follows.

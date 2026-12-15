@@ -225,6 +225,9 @@ class AspidaVpnService : VpnService() {
         if (netCallback != null) return
         val cm = getSystemService(ConnectivityManager::class.java)
         fun changed(network: Network, caps: NetworkCapabilities) {
+            // Android sometimes reports Aspida's own VPN here (with the real network's type on
+            // it). Following that would make the VPN its own way out: ignore it.
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
             val wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
             Native.setWifi(wifi)
@@ -248,7 +251,8 @@ class AspidaVpnService : VpnService() {
             underlying = network
         }
         // This callback only reports the default (real) network, so its details are the ones to use.
-        fun linkChanged(@Suppress("UNUSED_PARAMETER") network: Network, lp: LinkProperties) {
+        fun linkChanged(network: Network, lp: LinkProperties) {
+            if (cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != false) return
             val v6 = hasIpv6(lp)
             if (lp.mtu == Tunnel.pathMtu && v6 == Tunnel.networkIpv6) return
             Tunnel.pathMtu = lp.mtu
@@ -260,13 +264,13 @@ class AspidaVpnService : VpnService() {
             object : ConnectivityManager.NetworkCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) {
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = changed(network, caps)
                 override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) = linkChanged(network, lp)
-                override fun onLost(network: Network) = lost()
+                override fun onLost(network: Network) = lost(network)
             }
         } else {
             object : ConnectivityManager.NetworkCallback() {
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = changed(network, caps)
                 override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) = linkChanged(network, lp)
-                override fun onLost(network: Network) = lost()
+                override fun onLost(network: Network) = lost(network)
             }
         }
         // Aspida is outside its own VPN, so its default network is the real one (Wi-Fi or mobile).
@@ -280,7 +284,8 @@ class AspidaVpnService : VpnService() {
 
     /** The network went away. If no other one takes over (Wi-Fi turned off and mobile data doesn't
      *  come up by itself), ask Android for mobile data. */
-    private fun lost() {
+    private fun lost(network: Network) {
+        if (underlying != null && network != underlying) return // not the one we follow (e.g. our own VPN)
         note("network: lost")
         debugCallbackNetwork = "lost"
         setUnderlyingNetworks(null)
@@ -322,7 +327,9 @@ class AspidaVpnService : VpnService() {
         val cm = getSystemService(ConnectivityManager::class.java)
         // The default-network callback is the one source of truth once it has spoken; before
         // that (first start) the active network.
-        val net = underlying ?: cm.activeNetwork
+        val net = underlying ?: cm.activeNetwork?.takeIf {
+            cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == false
+        }
         val caps = net?.let { cm.getNetworkCapabilities(it) } ?: return
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
         networkSwitch.start(net.networkHandle)
