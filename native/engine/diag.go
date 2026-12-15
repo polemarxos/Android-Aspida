@@ -58,6 +58,7 @@ type diagStats struct {
 
 	v6Refused, unreachableSent, resetsSent atomic.Int64
 	wgHandshakes, wgRetries                atomic.Int64
+	mssClamped, wgSplitSends               atomic.Int64
 
 	errMu  sync.Mutex
 	errors []string // the last problems, newest last
@@ -167,6 +168,9 @@ func Diagnostics() string {
 		r["ipv6"] = e.v6
 		r["mtu"] = e.mtu
 		r["engine_started"] = e.startedAt.Format("15:04:05")
+		if e.wg != nil {
+			r["tunnel_packet_limit"] = tunnelInnerLimit(e.mtu)
+		}
 	}
 	d.errMu.Lock()
 	r["recent_problems"] = append([]string{}, d.errors...)

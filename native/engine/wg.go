@@ -52,7 +52,7 @@ func newWGSink(e *Engine, mtu int, uapi string) (*wgSink, error) {
 		},
 	}
 	s.events <- tun.EventUp
-	s.dev = device.NewDevice(wgTun{s}, conn.NewDefaultBind(), logger)
+	s.dev = device.NewDevice(wgTun{s}, &smallPathBind{Bind: conn.NewDefaultBind(), mtu: mtu}, logger)
 	if err := s.dev.IpcSet(uapi); err != nil {
 		s.dev.Close()
 		return nil, err
@@ -65,6 +65,7 @@ func newWGSink(e *Engine, mtu int, uapi string) (*wgSink, error) {
 }
 
 func (s *wgSink) Send(pkt []byte) {
+	clampMSS(pkt, tunnelInnerLimit(s.mtu))
 	select {
 	case s.in <- pkt:
 	default: // queue full: drop, TCP will resend
@@ -144,6 +145,7 @@ func (t wgTun) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 func (t wgTun) Write(bufs [][]byte, offset int) (int, error) {
 	for _, b := range bufs {
 		if len(b) > offset {
+			clampMSS(b[offset:], tunnelInnerLimit(t.s.mtu))
 			t.s.e.toTun(b[offset:])
 		}
 	}

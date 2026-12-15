@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.VpnService
@@ -241,10 +242,16 @@ class AspidaVpnService : VpnService() {
             }
             underlying = network
         }
+        fun linkChanged(network: Network, lp: LinkProperties) {
+            if (network != underlying || lp.mtu == Tunnel.pathMtu) return
+            Tunnel.pathMtu = lp.mtu
+            Control.applyOptions()
+        }
         // From Android 12 the Wi-Fi name comes only to callbacks asking for location info.
         val cb = if (Build.VERSION.SDK_INT >= 31) {
             object : ConnectivityManager.NetworkCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) {
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = changed(network, caps)
+                override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) = linkChanged(network, lp)
                 override fun onLost(network: Network) {
                     setUnderlyingNetworks(null)
                     underlying = null
@@ -253,6 +260,7 @@ class AspidaVpnService : VpnService() {
         } else {
             object : ConnectivityManager.NetworkCallback() {
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = changed(network, caps)
+                override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) = linkChanged(network, lp)
                 override fun onLost(network: Network) {
                     setUnderlyingNetworks(null)
                     underlying = null
@@ -277,7 +285,9 @@ class AspidaVpnService : VpnService() {
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
         networkSwitch.start(net.networkHandle)
         builtOn = net.networkHandle
-        networkIpv6 = hasIpv6(cm.getLinkProperties(net))
+        val lp = cm.getLinkProperties(net)
+        networkIpv6 = hasIpv6(lp)
+        Tunnel.pathMtu = lp?.mtu ?: 0
         debugNetworkIpv6 = networkIpv6
         val wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
         Tunnel.onWifi = wifi

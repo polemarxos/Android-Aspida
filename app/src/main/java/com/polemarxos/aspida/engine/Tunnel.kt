@@ -6,6 +6,8 @@ object Tunnel {
     @Volatile var onWifi = true
     /** The Wi-Fi name, or null when unknown (no location permission, or not on Wi-Fi). */
     @Volatile var ssid: String? = null
+    /** MTU of the real network (0: unknown); the engine fits tunnel packets into it. */
+    @Volatile var pathMtu = 0
 
     /** For the store screenshots only: a WireGuard status to show instead of the engine's. */
     @Volatile internal var demoStatus: String? = null

@@ -29,6 +29,7 @@ type Options struct {
 	AdBlock   bool     `json:"adblock"`
 	SNI       bool     `json:"sni"`
 	BlockQUIC bool     `json:"blockQuic"`
+	PathMTU   int      `json:"pathMtu"` // MTU of the real network (0: unknown)
 	DNS       []string `json:"dns"`
 	// Log records each connection and DNS lookup; when off only the counters are kept.
 	Log bool `json:"log"`

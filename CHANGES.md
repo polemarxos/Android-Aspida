@@ -1,5 +1,9 @@
 # Changes
 
+## 1.3.8
+- **Fixed: no internet through WireGuard on some mobile networks.** Your debug log showed it: the mobile network only takes smaller packets (MTU 1280), so big packets from the tunnel were refused while WireGuard still looked connected. Aspida now fits the tunnel's packets to the network: web connections use smaller pieces, and anything still too big is split instead of dropped.
+- The debug log shows the network's MTU too.
+
 ## 1.3.7
 - **Debug log** in Settings → About, with a copy button: settings, network, WireGuard handshakes, DNS and connection times, and the last times the VPN was rebuilt and why. No keys and no list of visited sites.
 - **WireGuard reconnects less:** a short hop to mobile data and back (like Xiaomi's dual acceleration) no longer rebuilds the VPN, and automatic mode no longer flips the tunnel when the phone briefly doesn't report the Wi-Fi name.

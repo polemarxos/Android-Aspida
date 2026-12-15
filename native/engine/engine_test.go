@@ -686,6 +686,15 @@ func TestWireGuardMode(t *testing.T) {
 	if err := dialEcho(ph, netip.MustParseAddrPort("10.66.0.1:7")); err == nil {
 		t.Fatal("blocked app reached the tunnel")
 	}
+	// A network with a small MTU (some mobile networks): TCP through the tunnel is resized.
+	SetRules(`{}`)
+	SetOptions(`{"adblock":true,"sni":true,"dns":["127.0.0.1"],"log":true,"pathMtu":1280}`)
+	if err := dialEcho(ph, netip.MustParseAddrPort("10.66.0.1:7")); err != nil {
+		t.Fatalf("tunnel on a small network: %v", err)
+	}
+	if strings.Contains(Diagnostics(), `"tcp_resized": 0`) {
+		t.Fatalf("MSS not clamped: %s", Diagnostics())
+	}
 	if strings.Contains(Diagnostics(), `"handshakes_ok": 0`) {
 		t.Fatalf("handshake not counted: %s", Diagnostics())
 	}
