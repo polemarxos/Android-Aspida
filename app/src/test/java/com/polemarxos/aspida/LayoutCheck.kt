@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
@@ -70,6 +71,8 @@ class LayoutCheck {
         compose.waitForIdle()
         then()
         compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1500) // let menus and dialogs finish appearing
+        compose.waitForIdle()
         captureScreenRoboImage("$dir/$name.png")
     }
 
@@ -111,4 +114,18 @@ class LayoutCheck {
     }
 
     @Test fun settings() = shot("settings", { SettingsScreen {} })
+
+    @Test fun homeServers() {
+        Store.saveConfig("Mullvad Αθήνα", Store.configText("home server")!!.replace("vpn.example.org", "gr1.example.net"))
+        shot("home-servers", { HomeScreen({}, {}, {}) }) { click("Server:") }
+    }
+
+    @Test fun vpnRename() {
+        Store.saveConfig("Mullvad Αθήνα", Store.configText("home server")!!.replace("vpn.example.org", "gr1.example.net"))
+        shot("vpn-rename", { VpnScreen(host) }) {
+            compose.onAllNodesWithContentDescription("Options for home server").onFirst().performClick()
+            compose.waitForIdle()
+            click("Rename")
+        }
+    }
 }

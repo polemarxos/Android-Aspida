@@ -14,11 +14,19 @@ and WireGuard normally can't be used together. Aspida does all three in a single
 | **Firewall** | Block any app on Wi-Fi and/or mobile data. New apps can start blocked. Apps that don't like VPNs can skip it. |
 | **Ad blocker** | Choose what to block like in AdGuard: Ads, Trackers, Social widgets, Annoyances, with AdGuard and EasyList lists and your own domains. |
 | **HTTPS ad servers** | Encrypted connections announce the server's name. Aspida reads it (without decrypting anything) and stops connections to listed servers, even when an app looks names up on its own. QUIC can be blocked so apps use HTTPS that can be checked. |
-| **VPN (WireGuard)** | Import a `.conf` file, paste it or scan its QR code. Send all apps, only chosen apps, or all but chosen apps through the tunnel; always, or automatically on untrusted Wi-Fi and mobile data. Kill switch per app, all DNS through the tunnel. |
+| **VPN (WireGuard)** | Keep several servers: add them from a `.conf` file, by pasting or by scanning a QR code, rename them and switch with one tap (also from Home). Send all apps, only chosen apps, or all but chosen apps through the tunnel; always, or automatically on untrusted Wi-Fi and mobile data. Kill switch per app, all DNS through the tunnel. |
 | **App Auditor** | Every app with its sensitive permissions, the tracker libraries found in its code (AdMob, Firebase Analytics, AppsFlyer, Facebook SDK, … over 80) and when it last used the camera, microphone or location. |
 | **Log** | Off by default. When on: every connection and DNS lookup, per app, with what was blocked and why. |
 
-Nothing is sent anywhere: all filtering happens on the phone.
+Nothing is sent anywhere: all filtering happens on the phone. Protection starts by itself with the phone.
+
+<p align="center">
+  <img src="store/screenshots/1.png" width="24%" alt="Home">
+  <img src="store/screenshots/2.png" width="45%" alt="VPN and Ad block">
+</p>
+<p align="center">
+  <img src="store/screenshots/3.png" width="45%" alt="Firewall and App Auditor">
+</p>
 
 ## Download
 
@@ -31,7 +39,9 @@ Once installed, Aspida finds and installs new versions by itself.
 1. Tap the shield on the home screen and allow Aspida to be the VPN.
 2. **Apps**: tap the Wi-Fi or mobile icon of an app to block it there.
 3. **VPN**: add a server (*File*, *Paste* or *Scan QR*), choose *Always* or *Auto*, and which apps use it.
+   With several servers, rename them with ⋮ and switch by tapping one (or from the *Server* button on Home).
 4. **Ad block**: switch categories on or off, choose lists, add your own domains, test a domain.
+   *Settings → Update block lists* fetches the newest lists (they also update every week).
 5. **Apps → Auditor**: see each app's permissions and trackers. To also see when apps last used the camera,
    microphone or location, give Aspida this permission once from a computer (USB debugging on):
    `adb shell pm grant com.polemarxos.aspida android.permission.GET_APP_OPS_STATS`
@@ -41,7 +51,7 @@ Tips:
   (Settings → VPN → Aspida).
 - Turn **Private DNS** off in the Android settings: otherwise Android sends name lookups encrypted around Aspida
   (Aspida warns you when it's on).
-- On Xiaomi / HyperOS: allow *Autostart* and set battery saver to *No restrictions* for Aspida.
+- On Xiaomi / HyperOS: allow *Autostart* (Settings has a button for it) and set battery saver to *No restrictions* for Aspida.
 
 ## How it works
 

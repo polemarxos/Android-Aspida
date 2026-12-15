@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -33,6 +34,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Search
@@ -41,6 +44,8 @@ import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -122,6 +127,7 @@ fun VpnScreen(activity: VpnHost) {
     var importing by remember { mutableStateOf<Import?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf<String?>(null) }
     var paste by remember { mutableStateOf(false) }
     var picker by remember { mutableStateOf(false) }
 
@@ -205,12 +211,7 @@ fun VpnScreen(activity: VpnHost) {
             for (n in names) {
                 val cfg = remember(n, tick) { Store.configText(n)?.let { runCatching { WgConfig.parse(it) }.getOrNull() } }
                 Row(
-                    Modifier.fillMaxWidth().clickable {
-                        if (Store.activeConfig != n) {
-                            Store.activeConfig = n
-                            tunnelChanged()
-                        }
-                    },
+                    Modifier.fillMaxWidth().clickable { Control.switchServer(ctx, n) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RadioButton(selected = Store.activeConfig == n, onClick = null)
@@ -229,7 +230,20 @@ fun VpnScreen(activity: VpnHost) {
                             )
                         }
                     }
-                    IconButton(onClick = { deleting = n }) { Icon(Icons.Default.Delete, "Delete $n") }
+                    var menu by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Options for $n") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                            DropdownMenuItem(
+                                text = { Text("Rename") }, leadingIcon = { Icon(Icons.Default.Edit, null) },
+                                onClick = { menu = false; renaming = n },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete") }, leadingIcon = { Icon(Icons.Default.Delete, null) },
+                                onClick = { menu = false; deleting = n },
+                            )
+                        }
+                    }
                 }
             }
             @OptIn(ExperimentalLayoutApi::class)
@@ -360,6 +374,32 @@ fun VpnScreen(activity: VpnHost) {
                 else TextButton(onClick = { importing = null }) { Text("OK") }
             },
             dismissButton = { if (error == null) TextButton(onClick = { importing = null }) { Text("Cancel") } },
+        )
+    }
+
+    renaming?.let { old ->
+        var name by remember(old) { mutableStateOf(old) }
+        var error by remember(old) { mutableStateOf<String?>(null) }
+        fun save() {
+            try {
+                Store.renameConfig(old, name)
+                renaming = null
+            } catch (e: IllegalArgumentException) {
+                error = e.message
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Rename server") },
+            text = {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it; error = null }, label = { Text("Name") }, singleLine = true,
+                    isError = error != null, supportingText = error?.let { { Text(it) } },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { save() }),
+                )
+            },
+            confirmButton = { TextButton(onClick = { save() }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
         )
     }
 

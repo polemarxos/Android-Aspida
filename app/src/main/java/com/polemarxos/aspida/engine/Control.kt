@@ -38,6 +38,14 @@ object Control {
         Native.setRoutes(o.toString())
     }
 
+    /** Switches to another WireGuard server; the tunnel reconnects to it if it is in use. */
+    fun switchServer(ctx: Context, name: String) {
+        if (Store.activeConfig == name) return
+        Store.activeConfig = name
+        applyOptions()
+        if (Store.tunnelEnabled) restartIfRunning(ctx)
+    }
+
     /** Needs the user's OK to become the VPN app: the intent to show, or null when already allowed. */
     fun permissionIntent(ctx: Context): Intent? = VpnService.prepare(ctx)
 

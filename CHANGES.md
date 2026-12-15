@@ -1,5 +1,11 @@
 # Changes
 
+## 1.3.0
+- **Several WireGuard servers**: keep as many as you like, **rename** them (VPN tab → ⋮ next to a server) and switch at any time.
+- Quick **server switcher on Home** when you have more than one server; the tunnel reconnects to the new one.
+- Server names can be in any language (Greek too).
+- Menus stand out better from the cards behind them.
+
 ## 1.2.1
 - Settings: new **Update block lists** button, with when they were last updated.
 - Shorter, simpler texts everywhere.

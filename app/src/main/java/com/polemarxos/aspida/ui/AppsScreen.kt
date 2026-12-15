@@ -97,7 +97,7 @@ fun AppsScreen(onShowLog: (Int) -> Unit) {
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
             )
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = MaterialTheme.colorScheme.surfaceContainerHighest) {
                 DropdownMenuItem(text = { Text("Block all shown apps") }, onClick = {
                     menu = false
                     Store.setRules(shown.associate { it.pkg to (rules[it.pkg] ?: AppRule()).copy(wifi = true, mobile = true) })

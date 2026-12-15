@@ -6,10 +6,10 @@ plugins {
 
 // The app version. Bump it (and add a section to CHANGES.md) for every release:
 // a push to main with a version that has no GitHub release yet publishes one.
-val appVersion = "1.2.1"
+val appVersion = "1.3.0"
 
 // Goes up by exactly 1 with every release.
-val appVersionCode = 10004
+val appVersionCode = 10005
 
 // The network engine (native/, Go) is built with the NDK into this folder.
 val nativeOut = layout.buildDirectory.dir("jniLibs")
@@ -123,6 +123,9 @@ dependencies {
 
 // The screenshot test is slow (it renders the real screens with Robolectric): only with -Pscreenshots.
 tasks.withType<Test>().configureEach {
+    // File names in UTF-8, as on Android (server names may be Greek).
+    environment("LC_ALL", "C.UTF-8")
+    jvmArgs("-Dsun.jnu.encoding=UTF-8", "-Dfile.encoding=UTF-8")
     if (!project.hasProperty("screenshots")) {
         exclude("**/StoreScreenshots*", "**/LayoutCheck*")
     } else {

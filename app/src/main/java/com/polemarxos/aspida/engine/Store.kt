@@ -217,15 +217,33 @@ object Store {
     fun configText(name: String): String? = sp.let { File(dir, "$name.conf") }.takeIf { it.exists() }?.readText()
 
     /** Saves a configuration (after checking it); returns the name used. */
+    /** A server name that is safe as a file name: letters of any language, digits, space, _ . - */
+    fun cleanName(name: String) =
+        name.replace(Regex("[^\\p{L}\\p{N} _.-]"), "").replace(Regex("\\s+"), " ").trim().trim('.').trim().take(40)
+
     fun saveConfig(name: String, text: String): String {
         WgConfig.parse(text)
-        val base = name.replace(Regex("[^A-Za-z0-9 _.-]"), "_").trim().take(40).ifEmpty { "tunnel" }
+        val base = cleanName(name).ifEmpty { "tunnel" }
         // Never overwrite another configuration: "home", "home 2", "home 3", …
         var clean = base
         var n = 2
         while (File(dir, "$clean.conf").let { it.exists() && it.readText() != text }) clean = "$base ${n++}"
         File(dir, "$clean.conf").writeText(text)
         if (activeConfig.isEmpty() || configText(activeConfig) == null) activeConfig = clean
+        changed()
+        return clean
+    }
+
+    /** Renames a server; returns the new name. Throws [IllegalArgumentException] with a message for the user. */
+    fun renameConfig(old: String, new: String): String {
+        val clean = cleanName(new)
+        if (clean.isEmpty()) throw IllegalArgumentException("Type a name")
+        if (clean == old) return old
+        if (!clean.equals(old, ignoreCase = true) && configNames().any { it.equals(clean, ignoreCase = true) }) {
+            throw IllegalArgumentException("There is already a server called \"$clean\"")
+        }
+        if (!File(dir, "$old.conf").renameTo(File(dir, "$clean.conf"))) throw IllegalArgumentException("Could not rename it")
+        if (activeConfig == old) activeConfig = clean
         changed()
         return clean
     }

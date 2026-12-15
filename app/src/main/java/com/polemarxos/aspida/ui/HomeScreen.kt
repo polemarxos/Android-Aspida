@@ -24,12 +24,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,6 +42,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -123,6 +131,25 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
                 Store.tunnelMode = if (it) TunnelMode.ALWAYS else TunnelMode.OFF
                 Control.applyOptions()
                 Control.restartIfRunning(ctx)
+            }
+            val servers = Store.configNames()
+            if (servers.size > 1) {
+                var open by remember { mutableStateOf(false) }
+                Box {
+                    OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Server: $configName", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(Icons.Default.ArrowDropDown, "Choose a server")
+                    }
+                    DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                        for (n in servers) {
+                            DropdownMenuItem(
+                                text = { Text(n, fontWeight = if (n == configName) FontWeight.Bold else null) },
+                                leadingIcon = { if (n == configName) Icon(Icons.Default.Check, null) },
+                                onClick = { open = false; Control.switchServer(ctx, n) },
+                            )
+                        }
+                    }
+                }
             }
             TextButton(onClick = { onTab(Tab.VPN) }) { Text(if (hasConfigs) "VPN settings" else "Add a WireGuard server") }
             SwitchRow("Ad blocking", "In all apps and browsers", Store.adBlock) {
