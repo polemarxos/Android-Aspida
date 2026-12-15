@@ -1,5 +1,10 @@
 # Changes
 
+## 1.3.1
+- **Statistics are kept** when Aspida updates, the phone restarts or protection is turned off. Home shows since when they count; Settings → Statistics can reset them.
+- Clearing the log no longer resets the statistics.
+- Less writing to the phone's storage: the log is only ever kept in memory, the statistics file is tiny and saved at most every 15 minutes, and block lists that haven't changed are not downloaded again.
+
 ## 1.3.0
 - **Several WireGuard servers**: keep as many as you like, **rename** them (VPN tab → ⋮ next to a server) and switch at any time.
 - Quick **server switcher on Home** when you have more than one server; the tunnel reconnects to the new one.

@@ -150,6 +150,21 @@ Java_com_polemarxos_aspida_engine_Native_clearLog(JNIEnv *env, jclass c) {
     aspidaClearLog();
 }
 
+JNIEXPORT void JNICALL
+Java_com_polemarxos_aspida_engine_Native_resetStats(JNIEnv *env, jclass c) {
+    (void)env; (void)c;
+    aspidaResetStats();
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_polemarxos_aspida_engine_Native_restoreStats(JNIEnv *env, jclass c, jstring js) {
+    (void)c;
+    const char *s = UTF(js);
+    int ok = aspidaRestoreStats((char *)(s ? s : "{}"));
+    UNUTF(js, s);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jstring JNICALL
 Java_com_polemarxos_aspida_engine_Native_wgStatus(JNIEnv *env, jclass c) {
     (void)c;

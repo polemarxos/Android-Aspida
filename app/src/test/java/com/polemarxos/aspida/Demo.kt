@@ -34,6 +34,7 @@ import com.polemarxos.aspida.engine.AppStats
 import com.polemarxos.aspida.engine.Apps
 import com.polemarxos.aspida.engine.AspidaVpnService
 import com.polemarxos.aspida.engine.Blocklists
+import com.polemarxos.aspida.engine.StatsStore
 import com.polemarxos.aspida.engine.Tunnel
 import com.polemarxos.aspida.engine.LogEntry
 import com.polemarxos.aspida.engine.LogStore
@@ -138,6 +139,7 @@ object Demo {
         LogStore.showDemo(log, Totals(dns = 4_812, dnsBlocked = 1_294, conns = 2_105, fwBlocked = 318, sniBlocked = 87, quicBlocked = 41, up = 41_000_000, down = 820_000_000), stats)
         AspidaVpnService.showDemo(VpnState.On("home server"))
         Blocklists.showDemo(254_318)
+        StatsStore.showDemo(System.currentTimeMillis() - 12L * 86_400_000)
         val nowSec = System.currentTimeMillis() / 1000
         Tunnel.demoStatus = """{"running":true,"tunnel":true,"handshake":${nowSec - 42},"rx":861000000,"tx":43000000,"endpoint":"203.0.113.10:51820"}"""
 

@@ -32,7 +32,11 @@ object Native {
     @JvmStatic external fun setWifi(wifi: Boolean)
     @JvmStatic external fun events(since: Long): String
     @JvmStatic external fun stats(): String
+    /** Empties the list of connections (the counters stay). */
     @JvmStatic external fun clearLog()
+    @JvmStatic external fun resetStats()
+    /** Adds saved counters (the JSON of [stats]) to the current ones. */
+    @JvmStatic external fun restoreStats(json: String): Boolean
     @JvmStatic external fun wgStatus(): String
     @JvmStatic external fun isBlocked(name: String): Boolean
 

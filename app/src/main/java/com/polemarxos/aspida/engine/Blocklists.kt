@@ -142,8 +142,19 @@ object Blocklists {
     suspend fun download(ctx: Context, list: BlockList): String? = withContext(Dispatchers.IO) {
         val url = list.url ?: return@withContext null
         try {
-            val req = Request.Builder().url(url).header("User-Agent", "Aspida-Android").build()
+            val have = file(ctx, list.id).exists()
+            val req = Request.Builder().url(url).header("User-Agent", "Aspida-Android").apply {
+                // Ask only for a newer copy: an unchanged list is neither downloaded nor written again.
+                if (have) {
+                    Store.listTag(list.id).first.takeIf { it.isNotEmpty() }?.let { header("If-None-Match", it) }
+                    Store.listTag(list.id).second.takeIf { it.isNotEmpty() }?.let { header("If-Modified-Since", it) }
+                }
+            }.build()
             http.newCall(req).execute().use { resp ->
+                if (resp.code == 304 && have) {
+                    Store.setListInfo(list.id, System.currentTimeMillis(), Store.listInfo(list.id).second)
+                    return@withContext null
+                }
                 if (!resp.isSuccessful) return@withContext "${list.name}: server answered ${resp.code}"
                 val part = File(dir(ctx), "${list.id}.part")
                 resp.body!!.byteStream().use { input -> part.outputStream().use { input.copyTo(it) } }
@@ -155,6 +166,7 @@ object Blocklists {
                 }
                 part.renameTo(file(ctx, list.id))
                 Store.setListInfo(list.id, System.currentTimeMillis(), count.coerceAtLeast(0))
+                Store.setListTag(list.id, resp.header("ETag") ?: "", resp.header("Last-Modified") ?: "")
             }
             null
         } catch (e: Exception) {

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -174,13 +175,58 @@ func (l *eventLog) statsJSON() string {
 	return string(b)
 }
 
+// clear empties the list of connections; the counters stay.
 func (l *eventLog) clear() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.ring = make([]Event, ringSize)
+	// keep counting seq upwards so readers notice nothing old is repeated
+}
+
+// resetStats sets every counter back to zero.
+func (l *eventLog) resetStats() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.apps = map[int]*appStats{}
 	l.totals = totals{}
-	// keep counting seq upwards so readers notice nothing old is repeated
+}
+
+// restore adds saved counters (the JSON of statsJSON) to the current ones, so statistics
+// survive app updates and restarts.
+func (l *eventLog) restore(js string) error {
+	var in struct {
+		Totals totals               `json:"totals"`
+		Apps   map[string]*appStats `json:"apps"`
+	}
+	if err := json.Unmarshal([]byte(js), &in); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	t := &l.totals
+	t.DNS += in.Totals.DNS
+	t.DNSBlocked += in.Totals.DNSBlocked
+	t.Conns += in.Totals.Conns
+	t.FwBlocked += in.Totals.FwBlocked
+	t.SNIBlocked += in.Totals.SNIBlocked
+	t.QUIC += in.Totals.QUIC
+	t.Up += in.Totals.Up
+	t.Down += in.Totals.Down
+	for k, v := range in.Apps {
+		uid, err := strconv.Atoi(k)
+		if err != nil || v == nil {
+			continue
+		}
+		a := l.app(uid)
+		a.Allowed += v.Allowed
+		a.Blocked += v.Blocked
+		a.Up += v.Up
+		a.Down += v.Down
+		if v.Last > a.Last {
+			a.Last = v.Last
+		}
+	}
+	return nil
 }
 
 func itoa(i int) string {

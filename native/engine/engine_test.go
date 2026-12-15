@@ -235,6 +235,37 @@ func TestLogSwitch(t *testing.T) {
 	}
 }
 
+func TestStatsSurvive(t *testing.T) {
+	resetState(10123)
+	ResetStats()
+	Log.add(Event{UID: 10123, Kind: "dns", Host: "ads.example.com", Act: ActAd})
+	Log.bytes(10123, 100, 900)
+	saved := Stats()
+	// Clearing the log keeps the counters.
+	ClearLog()
+	if Stats() != saved {
+		t.Fatal("clearing the log changed the counters")
+	}
+	// After a restart the saved counters come back and keep counting.
+	ResetStats()
+	if strings.Contains(Stats(), `"dnsBlocked":1`) {
+		t.Fatal("reset did not reset")
+	}
+	if err := RestoreStats(saved); err != nil {
+		t.Fatal(err)
+	}
+	Log.add(Event{UID: 10123, Kind: "dns", Host: "ads2.example.com", Act: ActAd})
+	st := Stats()
+	for _, want := range []string{`"dnsBlocked":2`, `"down":900`, `"10123":{`} {
+		if !strings.Contains(st, want) {
+			t.Fatalf("missing %s in %s", want, st)
+		}
+	}
+	if RestoreStats("not json") == nil {
+		t.Fatal("bad file accepted")
+	}
+}
+
 func TestOtherUserRules(t *testing.T) {
 	resetState(10123)
 	SetRules(`{"10123":{"w":true,"m":true}}`)

@@ -75,6 +75,7 @@ class AspidaVpnService : VpnService() {
     private var pollJob: Job? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     private var pkgReceiver: BroadcastReceiver? = null
+    private var shutdownReceiver: BroadcastReceiver? = null
     private var mtu = 1500
 
     override fun onCreate() {
@@ -99,6 +100,7 @@ class AspidaVpnService : VpnService() {
         if (_state.value !is VpnState.On) _state.value = VpnState.Starting
         try {
             if (!Native.available()) throw IllegalStateException("The network engine could not be loaded")
+            StatsStore.restore(this)
             if (Apps.apps.value.isEmpty()) Apps.load(this)
             readNetworkNow()
             Control.applyOptions()
@@ -181,6 +183,7 @@ class AspidaVpnService : VpnService() {
             var lastNotif = 0L
             while (isActive) {
                 LogStore.poll()
+                StatsStore.save(this@AspidaVpnService)
                 val now = System.currentTimeMillis()
                 if (now - lastNotif >= 10_000) {
                     lastNotif = now
@@ -273,6 +276,12 @@ class AspidaVpnService : VpnService() {
         }
         ContextCompat.registerReceiver(this, r, f, ContextCompat.RECEIVER_EXPORTED)
         pkgReceiver = r
+        // The phone is switching off: keep the statistics.
+        val off = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, intent: Intent) = StatsStore.save(ctx, 0)
+        }
+        ContextCompat.registerReceiver(this, off, IntentFilter(Intent.ACTION_SHUTDOWN), ContextCompat.RECEIVER_EXPORTED)
+        shutdownReceiver = off
     }
 
     private fun stopEngine() {
@@ -282,8 +291,11 @@ class AspidaVpnService : VpnService() {
         netCallback = null
         pkgReceiver?.let { runCatching { unregisterReceiver(it) } }
         pkgReceiver = null
+        shutdownReceiver?.let { runCatching { unregisterReceiver(it) } }
+        shutdownReceiver = null
         if (Native.available()) Native.stop()
         LogStore.poll()
+        StatsStore.save(this, 0)
     }
 
     private fun shutdown() {

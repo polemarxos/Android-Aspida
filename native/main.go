@@ -91,6 +91,17 @@ func aspidaStats() *C.char { return cstr(engine.Stats()) }
 //export aspidaClearLog
 func aspidaClearLog() { engine.ClearLog() }
 
+//export aspidaResetStats
+func aspidaResetStats() { engine.ResetStats() }
+
+//export aspidaRestoreStats
+func aspidaRestoreStats(js *C.char) C.int {
+	if engine.RestoreStats(C.GoString(js)) != nil {
+		return 0
+	}
+	return 1
+}
+
 //export aspidaWgStatus
 func aspidaWgStatus() *C.char { return cstr(engine.WGStatus()) }
 

@@ -336,8 +336,14 @@ func Events(since int64) string { return Log.since(since) }
 // Stats returns totals and per-app counters as JSON.
 func Stats() string { return Log.statsJSON() }
 
-// ClearLog empties the log and counters.
+// ClearLog empties the list of connections (the counters stay).
 func ClearLog() { Log.clear() }
+
+// ResetStats sets all counters back to zero.
+func ResetStats() { Log.resetStats() }
+
+// RestoreStats adds saved counters (from Stats) to the current ones.
+func RestoreStats(js string) error { return Log.restore(js) }
 
 // Blocked tells whether a name is on the active block list (used by the app's "test a domain").
 func Blocked(name string) bool { return blocklist.Load().Blocked(name) }

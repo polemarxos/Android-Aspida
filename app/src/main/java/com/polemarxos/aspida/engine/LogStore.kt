@@ -90,12 +90,11 @@ object LogStore {
         _apps.value = apps
     }
 
+    /** Empties the list of connections; the statistics stay (reset them in Settings). */
     @Synchronized
     fun clear() {
         if (Native.available()) Native.clearLog()
         _entries.value = emptyList()
-        _totals.value = Totals()
-        _apps.value = emptyMap()
     }
 
     fun parseEvents(json: String): List<LogEntry> {

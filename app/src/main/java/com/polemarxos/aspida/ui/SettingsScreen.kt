@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.polemarxos.aspida.BuildConfig
 import com.polemarxos.aspida.engine.Blocklists
+import com.polemarxos.aspida.engine.StatsStore
 import com.polemarxos.aspida.engine.Store
 import com.polemarxos.aspida.update.Updater
 import kotlinx.coroutines.launch
@@ -64,6 +65,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     var checkResult by remember { mutableStateOf<String?>(null) }
     var listErrors by remember { mutableStateOf<List<String>>(emptyList()) }
     var listDone by remember { mutableStateOf(false) }
+    var confirmReset by remember { mutableStateOf(false) }
 
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -132,6 +134,16 @@ fun SettingsScreen(onBack: () -> Unit) {
             SwitchRow("Update every week", null, Store.autoUpdateLists) { Store.autoUpdateLists = it }
         }
 
+        SectionCard("Statistics") {
+            val since by StatsStore.since.collectAsState()
+            Text(
+                if (since > 0) "Counted since ${java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(since))}. Kept when Aspida updates or the phone restarts."
+                else "Kept when Aspida updates or the phone restarts.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(onClick = { confirmReset = true }) { Text("Reset statistics") }
+        }
+
         SectionCard("Look") {
             for ((key, label) in listOf("system" to "Like the phone", "dark" to "Dark", "light" to "Light")) {
                 Row(Modifier.fillMaxWidth().clickable { Store.theme = key }, verticalAlignment = Alignment.CenterVertically) {
@@ -180,6 +192,15 @@ fun SettingsScreen(onBack: () -> Unit) {
     }
 
     update?.let { u -> UpdateDialog(u) { update = null } }
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("Reset statistics?") },
+            text = { Text("All counters go back to zero.") },
+            confirmButton = { TextButton(onClick = { confirmReset = false; scope.launch { StatsStore.reset(ctx) } }) { Text("Reset") } },
+            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
+        )
+    }
 }
 
 /** Xiaomi's Autostart list (HyperOS / MIUI); falls back to the app's settings page. */

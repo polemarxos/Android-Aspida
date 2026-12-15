@@ -7,6 +7,7 @@ import com.polemarxos.aspida.engine.AspidaVpnService
 import com.polemarxos.aspida.engine.Blocklists
 import com.polemarxos.aspida.engine.Control
 import com.polemarxos.aspida.engine.Native
+import com.polemarxos.aspida.engine.StatsStore
 import com.polemarxos.aspida.engine.Store
 import com.polemarxos.aspida.update.Updater
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +27,7 @@ class App : Application() {
         AspidaVpnService.createChannel(this)
         Updater.cleanUp(this)
         scope.launch {
+            StatsStore.restore(this@App)
             Apps.load(this@App)
             Control.applyOptions()
             Control.applyRules()

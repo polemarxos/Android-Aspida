@@ -196,6 +196,13 @@ object Store {
         p.edit().putLong("listTime.$id", time).putInt("listCount.$id", count).apply(); changed()
     }
 
+    /** ETag and Last-Modified of a downloaded list, to fetch it again only when it changed. */
+    fun listTag(id: String): Pair<String, String> =
+        (sp.getString("listEtag.$id", "") ?: "") to (sp.getString("listModified.$id", "") ?: "")
+    fun setListTag(id: String, etag: String, modified: String) {
+        p.edit().putString("listEtag.$id", etag).putString("listModified.$id", modified).apply()
+    }
+
     private fun lines(key: String) = (sp.getString(key, "") ?: "").lines().map { it.trim() }.filter { it.isNotEmpty() }
     private fun setLines(key: String, v: List<String>) {
         p.edit().putString(key, v.distinct().joinToString("\n")).apply(); changed()

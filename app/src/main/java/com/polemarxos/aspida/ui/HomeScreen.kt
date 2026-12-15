@@ -63,6 +63,7 @@ import com.polemarxos.aspida.engine.AspidaVpnService
 import com.polemarxos.aspida.engine.Control
 import com.polemarxos.aspida.engine.LogEntry
 import com.polemarxos.aspida.engine.LogStore
+import com.polemarxos.aspida.engine.StatsStore
 import com.polemarxos.aspida.engine.Store
 import com.polemarxos.aspida.engine.TunnelMode
 import com.polemarxos.aspida.engine.VpnState
@@ -165,6 +166,15 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatTile("DNS lookups", formatCount(totals.dns), Modifier.weight(1f)) { onTab(Tab.LOG) }
             StatTile("Data", "↑ ${formatBytes(totals.up)}\n↓ ${formatBytes(totals.down)}", Modifier.weight(1f)) { onTab(Tab.APPS) }
+        }
+
+        val since by StatsStore.since.collectAsState()
+        if (since > 0) {
+            Text(
+                "Since ${java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(since))}",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.End,
+            )
         }
 
         val blocked = entries.asSequence().filter { it.blocked }.take(6).toList()

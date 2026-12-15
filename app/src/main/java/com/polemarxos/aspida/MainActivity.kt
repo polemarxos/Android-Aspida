@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import com.polemarxos.aspida.engine.Control
 import com.polemarxos.aspida.engine.LogStore
+import com.polemarxos.aspida.engine.StatsStore
 import kotlinx.coroutines.launch
 import com.polemarxos.aspida.engine.Store
 import com.polemarxos.aspida.ui.AspidaTheme
@@ -59,6 +60,7 @@ class MainActivity : ComponentActivity(), VpnHost {
 
     override fun onStop() {
         LogStore.uiVisible = false
+        App.scope.launch { StatsStore.save(this@MainActivity, 60_000) }
         super.onStop()
     }
 
