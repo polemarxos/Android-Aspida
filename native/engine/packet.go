@@ -30,6 +30,7 @@ type packet struct {
 	payload  []byte
 	tcpFlags byte
 	seq, ack uint32
+	raw      []byte // the whole packet
 }
 
 func (p *packet) srcAP() netip.AddrPort { return netip.AddrPortFrom(p.src, p.sport) }
@@ -54,6 +55,7 @@ func parsePacket(b []byte) (packet, bool) {
 			return p, false
 		}
 		b = b[:total]
+		p.raw = b
 		p.proto = int(b[9])
 		p.src = netip.AddrFrom4([4]byte(b[12:16]))
 		p.dst = netip.AddrFrom4([4]byte(b[16:20]))
@@ -71,6 +73,7 @@ func parsePacket(b []byte) (packet, bool) {
 			return p, false
 		}
 		b = b[:40+plen]
+		p.raw = b
 		p.src = netip.AddrFrom16([16]byte(b[8:24]))
 		p.dst = netip.AddrFrom16([16]byte(b[24:40]))
 		next := int(b[6])
@@ -305,4 +308,33 @@ func buildRSTForward(p *packet) []byte {
 	l4[12] = 5 << 4
 	l4[13] = tcpRST
 	return buildIP(p.src, p.dst, protoTCP, l4)
+}
+
+// buildUnreachable answers a packet with ICMP "port unreachable", the network's way of saying
+// "refused": a UDP app (like QUIC in a browser) then gives up at once instead of waiting.
+func buildUnreachable(p *packet) []byte {
+	if p.raw == nil {
+		return nil
+	}
+	if p.ver == 4 {
+		n := len(p.raw)
+		if n > p.ipHdrLen+8 {
+			n = p.ipHdrLen + 8
+		}
+		icmp := make([]byte, 8+n)
+		icmp[0], icmp[1] = 3, 3 // destination unreachable, port unreachable
+		copy(icmp[8:], p.raw[:n])
+		binary.BigEndian.PutUint16(icmp[2:4], checksumFold(checksumAdd(0, icmp)))
+		return buildIP(p.dst, p.src, protoICMP, icmp)
+	}
+	n := len(p.raw)
+	if n > 1232 {
+		n = 1232
+	}
+	icmp := make([]byte, 8+n)
+	icmp[0], icmp[1] = 1, 4 // destination unreachable, port unreachable
+	copy(icmp[8:], p.raw[:n])
+	sum := pseudoSum(p.dst, p.src, protoICMPv6, len(icmp))
+	binary.BigEndian.PutUint16(icmp[2:4], checksumFold(checksumAdd(sum, icmp)))
+	return buildIP(p.dst, p.src, protoICMPv6, icmp)
 }

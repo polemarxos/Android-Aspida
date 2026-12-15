@@ -522,6 +522,12 @@ func (e *Engine) outbound(pkt []byte) {
 // refuse drops a packet; TCP gets a reset so the app stops at once. For a connection that had
 // already started (f != nil), the network side is reset too.
 func (e *Engine) refuse(p *packet, f *flow) {
+	if p.proto == protoUDP {
+		if r := buildUnreachable(p); r != nil {
+			e.writeTun(r)
+		}
+		return
+	}
 	if p.proto != protoTCP || p.tcpFlags&tcpRST != 0 {
 		return
 	}
@@ -555,6 +561,10 @@ func (e *Engine) dnsQuery(p *packet, pkt []byte) {
 	if err != nil {
 		e.natOut(p, pkt)
 		e.send(true, pkt)
+		return
+	}
+	if q.name == firefoxCanary {
+		e.writeTun(buildUDP(p.dstAP(), p.srcAP(), nxdomainResponse(p.payload, q)))
 		return
 	}
 	uid := lookupUID(p)

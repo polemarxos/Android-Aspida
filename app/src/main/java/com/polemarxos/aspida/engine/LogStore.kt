@@ -17,7 +17,8 @@ data class LogEntry(
     val act: Int,
     val qtype: Int,
 ) {
-    val blocked get() = act != ACT_ALLOWED
+    /** Really blocked. QUIC isn't: the app just uses normal HTTPS instead. */
+    val blocked get() = act != ACT_ALLOWED && act != ACT_QUIC
     val isDns get() = kind == "dns"
 
     companion object {
@@ -31,7 +32,7 @@ data class LogEntry(
             ACT_ALLOWED -> "Allowed"
             ACT_FIREWALL -> "App blocked"
             ACT_AD -> "Ad / tracker"
-            ACT_QUIC -> "QUIC blocked"
+            ACT_QUIC -> "QUIC → HTTPS"
             ACT_SNI -> "HTTPS ad server"
             else -> "Blocked"
         }

@@ -148,6 +148,23 @@ func TestChecksums(t *testing.T) {
 	if checksumFold(checksumAdd(pseudoSum(p.src, p.dst, protoUDP, len(pkt)-20), pkt[20:])) != 0 {
 		t.Fatal("udp checksum")
 	}
+	// "Port unreachable" answers carry a valid checksum and go back to the sender.
+	for _, pair := range [][2]string{{"10.0.0.2:5000", "10.0.0.1:443"}, {"[fd00::2]:5000", "[2606:4700::1]:443"}} {
+		q, _ := parsePacket(buildUDP(netip.MustParseAddrPort(pair[0]), netip.MustParseAddrPort(pair[1]), []byte("quic")))
+		r, ok := parsePacket(buildUnreachable(&q))
+		if !ok || r.dst != q.src || r.src != q.dst {
+			t.Fatalf("unreachable for %v", pair)
+		}
+		icmp := r.raw[r.ipHdrLen:]
+		var sum uint32
+		if r.ver == 6 {
+			sum = pseudoSum(r.src, r.dst, protoICMPv6, len(icmp))
+		}
+		if checksumFold(checksumAdd(sum, icmp)) != 0 {
+			t.Fatalf("bad ICMP checksum for %v", pair)
+		}
+	}
+
 	src6 := netip.MustParseAddrPort("[fd00::2]:5000")
 	dst6 := netip.MustParseAddrPort("[fd00::1]:80")
 	p6, ok := parsePacket(buildUDP(src6, dst6, []byte("x")))
@@ -455,6 +472,31 @@ func TestDirectMode(t *testing.T) {
 	start := time.Now()
 	if _, err := ph.net.DialContext(ctx, "tcp", netip.AddrPortFrom(VirtualDNS, 853).String()); err == nil || time.Since(start) > 2*time.Second {
 		t.Fatalf("port 853 on the virtual DNS: %v after %v", err, time.Since(start))
+	}
+
+	// QUIC (UDP 443) is refused at once, so the app switches to HTTPS without waiting.
+	qc, err := ph.net.DialUDPAddrPort(netip.AddrPort{}, netip.AddrPortFrom(ip, 443))
+	if err != nil {
+		t.Fatal(err)
+	}
+	qc.Write([]byte("quic initial"))
+	// The test stack reports the refusal on the next send (Android reports it at once).
+	var refused error
+	for i := 0; i < 20 && refused == nil; i++ {
+		time.Sleep(25 * time.Millisecond)
+		_, refused = qc.Write([]byte("quic again"))
+	}
+	if refused == nil || !strings.Contains(refused.Error(), "refused") {
+		t.Fatalf("QUIC not refused: %v", refused)
+	}
+	qc.Close()
+
+	// Firefox's signal: no such name, so Firefox keeps using the phone's (filtered) DNS.
+	uc.Write(dnsQueryMsg(8, firefoxCanary, dnsTypeA))
+	uc.SetReadDeadline(time.Now().Add(3 * time.Second))
+	n, err = uc.Read(buf)
+	if err != nil || buf[3]&0x0f != 3 {
+		t.Fatalf("canary: rcode %d, %v", buf[3]&0x0f, err)
 	}
 
 	ev := Events(0)

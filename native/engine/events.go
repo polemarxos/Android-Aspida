@@ -112,7 +112,7 @@ func (l *eventLog) add(e Event) {
 			a.Allowed++
 			l.totals.Conns++
 		}
-	} else {
+	} else if e.Act != ActQUIC { // QUIC isn't a block: the app just uses HTTPS instead
 		a.Blocked++
 	}
 	switch e.Act {

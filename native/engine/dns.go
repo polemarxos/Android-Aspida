@@ -175,3 +175,20 @@ func dnsAnswers(msg []byte) (string, []netip.Addr) {
 	}
 	return qname, addrs
 }
+
+// nxdomainResponse answers "no such name".
+func nxdomainResponse(query []byte, q dnsQuestion) []byte {
+	resp := make([]byte, q.qEnd)
+	copy(resp, query[:q.qEnd])
+	resp[2] = 0x80 | (query[2] & 0x79)
+	resp[3] = 0x80 | 3
+	binary.BigEndian.PutUint16(resp[4:6], 1)
+	for i := 6; i < 12; i++ {
+		resp[i] = 0
+	}
+	return resp
+}
+
+// firefoxCanary is Firefox's signal: if this name doesn't exist, Firefox uses the phone's DNS
+// instead of its own encrypted DNS, so ad blocking works in Firefox too.
+const firefoxCanary = "use-application-dns.net"

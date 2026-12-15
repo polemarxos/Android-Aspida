@@ -1,5 +1,10 @@
 # Changes
 
+## 1.3.4
+- **QUIC is no longer shown as "blocked".** Apps and browsers simply use normal HTTPS instead; these lines don't count as blocked connections any more and show as "QUIC → HTTPS" in the log.
+- **No more waiting:** QUIC is now refused at once, so Firefox, Messenger and others switch to HTTPS immediately instead of after a pause.
+- **Ad blocking in Firefox:** Firefox is told to use the phone's DNS instead of its own encrypted DNS (Firefox's official signal), so its ads are blocked like in other apps and the log shows names instead of addresses.
+
 ## 1.3.3
 - **Fixed: no internet after switching between Wi-Fi and mobile data.** When the phone moves to another network, Aspida now restarts its VPN by itself (about a second): the WireGuard server is looked up again for the new network and every app reconnects at once.
 

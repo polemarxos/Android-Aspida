@@ -199,7 +199,7 @@ private fun LogRow(e: LogEntry, onClick: () -> Unit) {
             )
             val what = if (e.isDns) "DNS ${LogEntry.qtypeName(e.qtype)}" else "${e.kind.uppercase()} ${e.port}"
             Text(
-                "${Apps.name(e.uid)} · $what" + if (e.blocked) " · ${LogEntry.reason(e.act)}" else "",
+                "${Apps.name(e.uid)} · $what" + if (e.act != LogEntry.ACT_ALLOWED) " · ${LogEntry.reason(e.act)}" else "",
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

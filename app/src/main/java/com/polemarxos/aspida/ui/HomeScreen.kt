@@ -161,7 +161,7 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatTile("Ads blocked", formatCount(totals.adsBlocked), Modifier.weight(1f)) { onTab(Tab.LOG) }
-            StatTile("Connections blocked", formatCount(totals.fwBlocked + totals.quicBlocked), Modifier.weight(1f)) { onTab(Tab.LOG) }
+            StatTile("Connections blocked", formatCount(totals.fwBlocked), Modifier.weight(1f)) { onTab(Tab.LOG) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatTile("DNS lookups", formatCount(totals.dns), Modifier.weight(1f)) { onTab(Tab.LOG) }
