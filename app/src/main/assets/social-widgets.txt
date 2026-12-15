@@ -1,0 +1,19 @@
+! Aspida: share and like buttons and embedded posts of social networks, as whole servers.
+! The AdGuard and EasyList social lists block these only inside web pages, which a VPN can't see.
+! Note: also stops "Log in with Facebook" on websites.
+||connect.facebook.net^
+||platform.twitter.com^
+||syndication.twitter.com^
+||platform.x.com^
+||platform.linkedin.com^
+||widgets.pinterest.com^
+||assets.pinterest.com^
+||log.pinterest.com^
+||s7.addthis.com^
+||m.addthis.com^
+||addthis.com^
+||sharethis.com^
+||platform-api.sharethis.com^
+||buttons-config.sharethis.com^
+||widgets.getpocket.com^
+||platform.instagram.com^

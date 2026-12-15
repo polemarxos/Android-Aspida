@@ -306,14 +306,14 @@ private fun AuditDetail(a: AppAudit, use: LastUse?, canReadOps: Boolean) {
         }
         Text("✓ allowed · ✗ asked for, not allowed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
                 ctx.startActivity(
                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${a.app.pkg}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
-            }) { Text("App settings") }
+            }) { Text("Android app settings") }
             val blocked = rule.wifi && rule.mobile
-            OutlinedButton(onClick = {
+            OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
                 Store.setRule(a.app.pkg, rule.copy(wifi = !blocked, mobile = !blocked))
                 Control.applyRules()
             }) { Text(if (blocked) "Allow internet" else "Block internet") }

@@ -24,7 +24,11 @@ object Native {
     @JvmStatic external fun stop()
     @JvmStatic external fun setOptions(json: String): String
     @JvmStatic external fun setRules(json: String): String
+    /** Which apps use the tunnel: {"mode":0|1|2,"uids":[…]} (all / only these / all but these). */
+    @JvmStatic external fun setRoutes(json: String): String
     @JvmStatic external fun loadBlocklist(json: String): Int
+    /** Servers one list file blocks (only rules usable for whole servers), or -1. */
+    @JvmStatic external fun countList(path: String): Int
     @JvmStatic external fun setWifi(wifi: Boolean)
     @JvmStatic external fun events(since: Long): String
     @JvmStatic external fun stats(): String

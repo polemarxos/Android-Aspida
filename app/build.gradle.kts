@@ -6,10 +6,10 @@ plugins {
 
 // The app version. Bump it (and add a section to CHANGES.md) for every release:
 // a push to main with a version that has no GitHub release yet publishes one.
-val appVersion = "1.1.0"
+val appVersion = "1.2.0"
 
 // Goes up by exactly 1 with every release.
-val appVersionCode = 10002
+val appVersionCode = 10003
 
 // The network engine (native/, Go) is built with the NDK into this folder.
 val nativeOut = layout.buildDirectory.dir("jniLibs")
@@ -108,6 +108,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // QR code scanning for WireGuard configurations
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
@@ -121,6 +123,11 @@ dependencies {
 
 // The screenshot test is slow (it renders the real screens with Robolectric): only with -Pscreenshots.
 tasks.withType<Test>().configureEach {
-    if (!project.hasProperty("screenshots")) exclude("**/StoreScreenshots*") else systemProperty("roborazzi.test.record", "true")
+    if (!project.hasProperty("screenshots")) {
+        exclude("**/StoreScreenshots*", "**/LayoutCheck*")
+    } else {
+        systemProperty("roborazzi.test.record", "true")
+    }
     systemProperty("screenshots.dir", rootProject.file("store/screenshots").absolutePath)
+    systemProperty("layout.dir", layout.buildDirectory.dir("layout").get().asFile.absolutePath)
 }

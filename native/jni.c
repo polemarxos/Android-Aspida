@@ -99,12 +99,30 @@ Java_com_polemarxos_aspida_engine_Native_setRules(JNIEnv *env, jclass c, jstring
     return take_string(env, r);
 }
 
+JNIEXPORT jstring JNICALL
+Java_com_polemarxos_aspida_engine_Native_setRoutes(JNIEnv *env, jclass c, jstring js) {
+    (void)c;
+    const char *s = UTF(js);
+    char *r = aspidaSetRoutes((char *)(s ? s : "{}"));
+    UNUTF(js, s);
+    return take_string(env, r);
+}
+
 JNIEXPORT jint JNICALL
 Java_com_polemarxos_aspida_engine_Native_loadBlocklist(JNIEnv *env, jclass c, jstring js) {
     (void)c;
     const char *s = UTF(js);
     int n = aspidaLoadBlocklist((char *)(s ? s : "{}"));
     UNUTF(js, s);
+    return n;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_polemarxos_aspida_engine_Native_countList(JNIEnv *env, jclass c, jstring path) {
+    (void)c;
+    const char *s = UTF(path);
+    int n = aspidaCountList((char *)(s ? s : ""));
+    UNUTF(path, s);
     return n;
 }
 

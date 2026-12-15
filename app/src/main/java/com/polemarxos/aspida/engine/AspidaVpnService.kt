@@ -14,6 +14,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.VpnService
+import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -98,22 +100,16 @@ class AspidaVpnService : VpnService() {
         try {
             if (!Native.available()) throw IllegalStateException("The network engine could not be loaded")
             if (Apps.apps.value.isEmpty()) Apps.load(this)
+            readNetworkNow()
             Control.applyOptions()
             Control.applyRules()
+            Control.applyRoutes()
             if (Blocklists.total.value == 0) Blocklists.apply(this)
 
             val tunnelName = Store.activeConfig
-            val tunnel = if (Store.useTunnel) {
-                Store.activeWg() ?: throw IllegalStateException("Choose a WireGuard configuration first (WireGuard tab)")
-            } else null
+            val tunnel = if (Tunnel.wanted()) Store.activeWg() else null
             val uapi = if (tunnel != null) withContext(Dispatchers.IO) {
-                tunnel.toUapi { host ->
-                    try {
-                        InetAddress.getByName(host).hostAddress!!
-                    } catch (_: UnknownHostException) {
-                        throw IllegalStateException("Cannot find the WireGuard server \"$host\" (no internet?)")
-                    }
-                }
+                tunnel.toUapi { host -> resolveServer(host) }
             } else ""
 
             val b = Builder()
@@ -164,6 +160,21 @@ class AspidaVpnService : VpnService() {
         }
     }
 
+    /**
+     * The server's address. Right after the phone starts the internet may not be up yet:
+     * try again for about a minute before giving up.
+     */
+    private fun resolveServer(host: String): String {
+        repeat(12) { attempt ->
+            try {
+                return InetAddress.getByName(host).hostAddress!!
+            } catch (_: UnknownHostException) {
+                if (attempt < 11) Thread.sleep(5000)
+            }
+        }
+        throw IllegalStateException("Cannot find the WireGuard server \"$host\" (no internet?)")
+    }
+
     private fun startPolling() {
         if (pollJob?.isActive == true) return
         pollJob = scope.launch {
@@ -183,21 +194,59 @@ class AspidaVpnService : VpnService() {
     private fun watchNetwork() {
         if (netCallback != null) return
         val cm = getSystemService(ConnectivityManager::class.java)
-        val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                val wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-                Native.setWifi(wifi)
-                setUnderlyingNetworks(arrayOf(network))
+        fun changed(network: Network, caps: NetworkCapabilities) {
+            val wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            Native.setWifi(wifi)
+            setUnderlyingNetworks(arrayOf(network))
+            Tunnel.onWifi = wifi
+            Tunnel.ssid = if (!wifi) null else
+                Tunnel.cleanSsid((caps.transportInfo as? WifiInfo)?.ssid) ?: legacySsid()
+            checkTunnelChoice()
+        }
+        // From Android 12 the Wi-Fi name comes only to callbacks asking for location info.
+        val cb = if (Build.VERSION.SDK_INT >= 31) {
+            object : ConnectivityManager.NetworkCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) {
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = changed(network, caps)
+                override fun onLost(network: Network) {
+                    setUnderlyingNetworks(null)
+                }
             }
-
-            override fun onLost(network: Network) {
-                setUnderlyingNetworks(null)
+        } else {
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = changed(network, caps)
+                override fun onLost(network: Network) {
+                    setUnderlyingNetworks(null)
+                }
             }
         }
         // Aspida is outside its own VPN, so its default network is the real one (Wi-Fi or mobile).
         cm.registerDefaultNetworkCallback(cb)
         netCallback = cb
+    }
+
+    /** Before Android 12 the Wi-Fi name comes from WifiManager. */
+    @Suppress("DEPRECATION")
+    private fun legacySsid(): String? =
+        runCatching { Tunnel.cleanSsid(applicationContext.getSystemService(WifiManager::class.java).connectionInfo?.ssid) }.getOrNull()
+
+    /** The network right now, before the VPN is built (the callback follows changes later). */
+    private fun readNetworkNow() {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) } ?: return
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
+        val wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        Tunnel.onWifi = wifi
+        Native.setWifi(wifi)
+        Tunnel.ssid = if (wifi) Tunnel.cleanSsid((caps.transportInfo as? WifiInfo)?.ssid) ?: legacySsid() else null
+    }
+
+    /** Automatic mode: the network changed so that the tunnel should go on or off. */
+    private fun checkTunnelChoice() {
+        val st = _state.value as? VpnState.On ?: return
+        if ((st.tunnel != null) != Tunnel.wanted()) {
+            scope.launch { startLock.withLock { startVpn() } }
+        }
     }
 
     /** New apps: block them if wanted, and refresh the UID → app table. */
@@ -213,6 +262,7 @@ class AspidaVpnService : VpnService() {
                 scope.launch {
                     Apps.load(ctx)
                     Control.applyRules()
+                    Control.applyRoutes()
                 }
             }
         }

@@ -33,7 +33,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     APPS("Apps", Icons.Default.Apps),
     LOG("Log", Icons.AutoMirrored.Filled.List),
     ADS("Ad block", Icons.Default.Block),
-    TUNNEL("WireGuard", Icons.Default.VpnLock),
+    VPN("VPN", Icons.Default.VpnLock),
 }
 
 @Composable
@@ -79,7 +79,7 @@ fun MainScreen(activity: MainActivity) {
                 Tab.APPS -> AppsTab(onShowLog = { uid -> logFilterUid.value = uid; tab = Tab.LOG })
                 Tab.LOG -> LogScreen(logFilterUid)
                 Tab.ADS -> AdBlockScreen()
-                Tab.TUNNEL -> TunnelScreen(activity)
+                Tab.VPN -> VpnScreen(activity)
             }
         }
     }

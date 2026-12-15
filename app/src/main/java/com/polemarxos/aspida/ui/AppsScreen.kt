@@ -1,6 +1,8 @@
 package com.polemarxos.aspida.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -117,7 +119,10 @@ fun AppsScreen(onShowLog: (Int) -> Unit) {
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         )
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             FilterChip(showSystem, { Store.showSystemApps = !showSystem }, label = { Text("System apps") })
             FilterChip(blockedOnly, { blockedOnly = !blockedOnly }, label = { Text("Blocked") })
             FilterChip(byActivity, { byActivity = !byActivity }, label = { Text("Recent") })

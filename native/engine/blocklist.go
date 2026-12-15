@@ -54,7 +54,53 @@ var hostsSkip = map[string]bool{
 	"ip6-allnodes": true, "ip6-allrouters": true, "ip6-allhosts": true, "0.0.0.0": true,
 }
 
-// AddLine reads one line of a hosts file, an adblock/AdGuard DNS list or a plain domain list.
+// Rule options that still make sense when a whole server is blocked by name. Browser lists use
+// many more (for parts of pages, file types, single sites): rules with those are skipped.
+var serverOptions = map[string]bool{
+	"third-party": true, "3p": true, "popup": true, "document": true, "doc": true,
+	"all": true, "important": true,
+}
+
+// firstParty are sites people open themselves. A "$third-party" rule means "only when embedded in
+// another site"; blocking by name can't tell, so such rules are never applied to these names.
+var firstParty = map[string]bool{
+	"facebook.com": true, "www.facebook.com": true, "m.facebook.com": true, "instagram.com": true, "www.instagram.com": true,
+	"twitter.com": true, "x.com": true, "linkedin.com": true, "www.linkedin.com": true, "pinterest.com": true, "www.pinterest.com": true,
+	"reddit.com": true, "www.reddit.com": true, "tiktok.com": true, "www.tiktok.com": true, "youtube.com": true, "www.youtube.com": true,
+	"google.com": true, "www.google.com": true, "vk.com": true, "tumblr.com": true, "whatsapp.com": true, "web.whatsapp.com": true,
+	"telegram.org": true, "t.me": true, "discord.com": true, "twitch.tv": true, "www.twitch.tv": true, "vimeo.com": true,
+	"disqus.com": true, "spotify.com": true, "open.spotify.com": true, "amazon.com": true, "www.amazon.com": true,
+	"paypal.com": true, "www.paypal.com": true, "github.com": true, "microsoft.com": true, "apple.com": true,
+}
+
+// parseRule splits "domain^$opt1,opt2" into the domain and whether every option is usable here.
+// thirdParty tells whether the rule applies only to embedded use.
+func parseRule(rule string) (domain string, ok, thirdParty bool) {
+	i := strings.IndexByte(rule, '^')
+	if i < 0 {
+		return "", false, false
+	}
+	rest := rule[i+1:]
+	domain = rule[:i]
+	if rest == "" || rest == "|" {
+		return domain, true, false
+	}
+	if rest[0] != '$' {
+		return "", false, false // a path after the name: only part of a server
+	}
+	for _, o := range strings.Split(rest[1:], ",") {
+		o = strings.TrimSpace(o)
+		if !serverOptions[o] {
+			return "", false, false
+		}
+		if o == "third-party" || o == "3p" {
+			thirdParty = true
+		}
+	}
+	return domain, true, thirdParty
+}
+
+// AddLine reads one line of a hosts file, an adblock/AdGuard/EasyList list or a plain domain list.
 func (b *Blocklist) AddLine(line string) {
 	line = strings.TrimSpace(line)
 	if line == "" || line[0] == '#' || line[0] == '!' || line[0] == '[' {
@@ -65,28 +111,25 @@ func (b *Blocklist) AddLine(line string) {
 	}
 	switch {
 	case strings.HasPrefix(line, "@@||"):
-		rule := line[4:]
-		if i := strings.IndexAny(rule, "^$|"); i >= 0 {
-			rule = rule[:i]
+		// An exception: only those that allow a whole server count (not "don't hide page parts").
+		d, ok, _ := parseRule(line[4:])
+		if !ok {
+			return
 		}
-		if d := cleanDomain(rule); validDomain(d) {
+		if d = cleanDomain(d); validDomain(d) && !strings.Contains(d, "*") {
 			b.allow[d] = struct{}{}
 		}
 	case strings.HasPrefix(line, "||"):
-		rule := line[2:]
-		i := strings.IndexByte(rule, '^')
-		if i < 0 {
+		d, ok, thirdParty := parseRule(line[2:])
+		if !ok {
 			return
 		}
-		rest := rule[i+1:]
-		// "||domain^" or "||domain^$important"; rules for other options or paths are skipped.
-		if rest != "" && rest != "$important" && rest != "|" {
+		d = cleanDomain(d)
+		if !validDomain(d) || strings.Contains(d, "*") || (thirdParty && firstParty[d]) {
 			return
 		}
-		if d := cleanDomain(rule[:i]); validDomain(d) && !strings.Contains(d, "*") {
-			b.suffix[d] = struct{}{}
-		}
-	case line[0] == '/' || line[0] == '|' || strings.ContainsAny(line, "$^*"):
+		b.suffix[d] = struct{}{}
+	case line[0] == '/' || line[0] == '|' || line[0] == '@' || strings.ContainsAny(line, "$^*#"):
 		return
 	default:
 		fields := strings.Fields(line)

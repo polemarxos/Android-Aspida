@@ -1,5 +1,17 @@
 # Changes
 
+## 1.2.0
+- New **VPN tab** (instead of the WireGuard tab), in sections: status with Connect / Disconnect, when to use the tunnel, servers, split tunneling, kill switch and DNS.
+- **Split tunneling**: all apps, only the apps you choose, or all apps except the ones you choose go through WireGuard. The others still get the firewall and ad blocking.
+- **Automatic tunnel**: on Wi-Fi networks you haven't marked as trusted, and (if you like) on mobile data. Knowing the Wi-Fi name needs Android's location permission; Aspida doesn't use the location.
+- **Scan QR code** to add a WireGuard server.
+- Kill switch per app: apps in the tunnel never leave outside it; all DNS lookups go through the tunnel while it is on.
+- **Ad block by category, like AdGuard**: Ads, Trackers, Social widgets, Annoyances, with AdGuard and EasyList lists only (StevenBlack, HaGeZi and OISD removed). Each list shows how many servers Aspida can block with it.
+- Lists written for browsers are now read correctly: whole-server rules with options (third-party, popup, …) count, rules for parts of pages and "don't hide" exceptions no longer do. Third-party-only rules never block sites you open yourself (facebook.com, google.com, …).
+- **The log is off by default**, with a switch in the Log tab. When it's off nothing is recorded; the counters on Home are kept.
+- **Starts with the phone** whenever "Start with the phone" is on (the default), with a shortcut to Xiaomi's Autostart setting.
+- Small screens and large text: fixed cut-off and squeezed buttons, chips and labels.
+
 ## 1.1.0
 - New **App Auditor** (Apps → Auditor): every installed app with its sensitive permissions (allowed or not), the known tracker libraries found in its code (over 80: ads, analytics, attribution, crash reporting, marketing, location data) and when it last used the camera, microphone or location. Sort by trackers or by recent use, block an app's internet from there.
 - Last use of camera, microphone and location needs a one-time permission given from a computer with adb (the command is shown in the app, with a copy button).

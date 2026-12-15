@@ -30,6 +30,50 @@ type Options struct {
 	SNI       bool     `json:"sni"`
 	BlockQUIC bool     `json:"blockQuic"`
 	DNS       []string `json:"dns"`
+	// Log records each connection and DNS lookup; when off only the counters are kept.
+	Log bool `json:"log"`
+}
+
+// Route modes: which apps go through the WireGuard tunnel.
+const (
+	RouteAll    = 0 // every app
+	RouteOnly   = 1 // only the listed apps
+	RouteExcept = 2 // every app except the listed ones
+)
+
+type routeCfg struct {
+	mode int
+	uids map[int]bool
+}
+
+// SetRoutes chooses which apps use the tunnel: {"mode":1,"uids":[10123,10456]}.
+func SetRoutes(js string) error {
+	var in struct {
+		Mode int   `json:"mode"`
+		UIDs []int `json:"uids"`
+	}
+	if err := json.Unmarshal([]byte(js), &in); err != nil {
+		return err
+	}
+	r := &routeCfg{mode: in.Mode, uids: map[int]bool{}}
+	for _, u := range in.UIDs {
+		r.uids[u%100000] = true
+	}
+	routes.Store(r)
+	return nil
+}
+
+// viaTunnel tells whether an app's new connections go through WireGuard.
+func viaTunnel(uid int) bool {
+	r := routes.Load()
+	if r == nil || r.mode == RouteAll {
+		return true
+	}
+	listed := uid >= 0 && r.uids[uid%100000]
+	if r.mode == RouteOnly {
+		return listed
+	}
+	return !listed
 }
 
 // Rule blocks an app (by Linux UID) on Wi-Fi and/or mobile data.
@@ -41,17 +85,13 @@ type Rule struct {
 // UIDFunc finds the app (UID) that owns a connection; -1 if unknown.
 type UIDFunc func(proto int, src, dst netip.AddrPort) int
 
-type sink interface {
-	Send(pkt []byte)
-	Close()
-}
-
 // Shared state: kept between starts so settings and the log survive reconnects.
 var (
 	opts      atomic.Pointer[Options]
 	rules     atomic.Pointer[map[int]Rule]
 	blocklist atomic.Pointer[Blocklist]
 	onWifi    atomic.Bool
+	routes    atomic.Pointer[routeCfg]
 	uidFunc   atomic.Pointer[UIDFunc]
 	Log       = newEventLog()
 
@@ -79,6 +119,7 @@ type flow struct {
 	blocked  int // a fixed block (QUIC, SNI); 0 if none
 	fwLogged bool
 	closing  atomic.Bool
+	tunnel   bool // sent through WireGuard (else straight to the network)
 
 	// The TLS ClientHello is collected over up to a few segments: modern browsers send one
 	// larger than a packet, and the server name may be in the second part.
@@ -130,7 +171,7 @@ type natEntry struct {
 type Engine struct {
 	tun     *os.File
 	tunMu   sync.Mutex
-	sink    sink
+	direct  *directSink // apps not in the tunnel, or every app without one
 	wg      *wgSink
 	v6      bool
 	closed  atomic.Bool
@@ -167,21 +208,20 @@ func Start(fd, mtu int, wgConfig string, v6 bool) error {
 	if mtu <= 0 {
 		mtu = 1500
 	}
+	d, err := newDirectSink(e, mtu)
+	if err != nil {
+		e.tun.Close()
+		return err
+	}
+	e.direct = d
 	if wgConfig != "" {
 		s, err := newWGSink(e, mtu, wgConfig)
 		if err != nil {
+			d.Close()
 			e.tun.Close()
 			return err
 		}
 		e.wg = s
-		e.sink = s
-	} else {
-		s, err := newDirectSink(e, mtu)
-		if err != nil {
-			e.tun.Close()
-			return err
-		}
-		e.sink = s
 	}
 	go e.readLoop()
 	go e.sweeper()
@@ -205,7 +245,19 @@ func (e *Engine) stop() {
 	}
 	close(e.done)
 	e.tun.Close()
-	e.sink.Close()
+	e.direct.Close()
+	if e.wg != nil {
+		e.wg.Close()
+	}
+}
+
+// send passes a packet on: through the tunnel if wanted and there is one, else straight out.
+func (e *Engine) send(tunnel bool, pkt []byte) {
+	if tunnel && e.wg != nil {
+		e.wg.Send(pkt)
+	} else {
+		e.direct.Send(pkt)
+	}
 }
 
 // SetOptions replaces the filter settings (JSON Options).
@@ -261,6 +313,15 @@ func LoadBlocklist(js string) (int, error) {
 	}
 	blocklist.Store(b)
 	return b.Size(), nil
+}
+
+// CountList tells how many servers a single list file blocks here (rules for parts of pages don't count).
+func CountList(path string) int {
+	b := NewBlocklist()
+	if err := b.AddFile(path); err != nil {
+		return -1
+	}
+	return b.Size()
 }
 
 // SetWifi tells whether the phone is on Wi-Fi (true) or mobile data (false).
@@ -391,7 +452,7 @@ func (e *Engine) outbound(pkt []byte) {
 		return
 	}
 	if p.proto != protoTCP && p.proto != protoUDP || p.l4Len == 0 {
-		e.sink.Send(pkt)
+		e.send(true, pkt) // ping, fragments: the tunnel when there is one
 		return
 	}
 	if p.proto == protoUDP && p.dport == 53 {
@@ -401,11 +462,11 @@ func (e *Engine) outbound(pkt []byte) {
 	if p.dst == VirtualDNS {
 		if p.dport == 53 { // DNS over TCP: passed on unfiltered (rare, for large answers)
 			e.natOut(&p, pkt)
-			e.sink.Send(pkt)
+			e.send(true, pkt) // all DNS goes through the tunnel when there is one
 		} else {
 			// e.g. Android's "Private DNS: automatic" trying DNS-over-TLS on port 853: refuse at once
 			// so it falls back to normal (filtered) DNS without waiting.
-			e.refuse(&p, false)
+			e.refuse(&p, nil)
 		}
 		return
 	}
@@ -424,11 +485,11 @@ func (e *Engine) outbound(pkt []byte) {
 			f.fwLogged = true
 			Log.add(Event{UID: f.uid, Kind: kindOf(p.proto), Host: e.nameOf(p.dst), Addr: p.dst.String(), Port: int(p.dport), Act: ActFirewall})
 		}
-		e.refuse(&p, false)
+		e.refuse(&p, nil)
 		return
 	}
 	if f.blocked != 0 {
-		e.refuse(&p, false)
+		e.refuse(&p, nil)
 		return
 	}
 	if p.proto == protoTCP && !f.sniDone && len(p.payload) > 0 {
@@ -440,7 +501,7 @@ func (e *Engine) outbound(pkt []byte) {
 			if o.AdBlock && o.SNI && blocklist.Load().Blocked(sni) {
 				f.blocked = ActSNI
 				Log.add(Event{UID: f.uid, Kind: "tcp", Host: sni, Addr: p.dst.String(), Port: int(p.dport), Act: ActSNI})
-				e.refuse(&p, true)
+				e.refuse(&p, f)
 				return
 			}
 		}
@@ -449,23 +510,24 @@ func (e *Engine) outbound(pkt []byte) {
 		f.closing.Store(true)
 	}
 	Log.bytes(f.uid, len(pkt), 0)
-	e.sink.Send(pkt)
+	e.send(f.tunnel, pkt)
 }
 
-// refuse drops a packet; TCP gets a reset so the app stops at once. If started, the network
-// side of the connection is reset too.
-func (e *Engine) refuse(p *packet, started bool) {
+// refuse drops a packet; TCP gets a reset so the app stops at once. For a connection that had
+// already started (f != nil), the network side is reset too.
+func (e *Engine) refuse(p *packet, f *flow) {
 	if p.proto != protoTCP || p.tcpFlags&tcpRST != 0 {
 		return
 	}
 	e.writeTun(buildRSTReply(p))
-	if started {
-		e.sink.Send(buildRSTForward(p))
+	if f != nil {
+		e.send(f.tunnel, buildRSTForward(p))
 	}
 }
 
 func (e *Engine) newFlow(p *packet, key flowKey) *flow {
 	f := &flow{uid: lookupUID(p)}
+	f.tunnel = e.wg != nil && viaTunnel(f.uid)
 	act := ActAllowed
 	switch {
 	case fwBlocked(f.uid):
@@ -486,7 +548,7 @@ func (e *Engine) dnsQuery(p *packet, pkt []byte) {
 	q, err := parseDNSQuery(p.payload)
 	if err != nil {
 		e.natOut(p, pkt)
-		e.sink.Send(pkt)
+		e.send(true, pkt)
 		return
 	}
 	uid := lookupUID(p)
@@ -503,7 +565,7 @@ func (e *Engine) dnsQuery(p *packet, pkt []byte) {
 		return
 	}
 	e.natOut(p, pkt)
-	e.sink.Send(pkt)
+	e.send(true, pkt) // all DNS goes through the tunnel when there is one
 }
 
 // natOut sends queries for the virtual DNS server to the real one.

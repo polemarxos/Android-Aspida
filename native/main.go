@@ -59,6 +59,14 @@ func aspidaSetRules(js *C.char) *C.char {
 	return cstr("")
 }
 
+//export aspidaSetRoutes
+func aspidaSetRoutes(js *C.char) *C.char {
+	if err := engine.SetRoutes(C.GoString(js)); err != nil {
+		return cstr(err.Error())
+	}
+	return cstr("")
+}
+
 //export aspidaLoadBlocklist
 func aspidaLoadBlocklist(js *C.char) C.int {
 	n, err := engine.LoadBlocklist(C.GoString(js))
@@ -67,6 +75,9 @@ func aspidaLoadBlocklist(js *C.char) C.int {
 	}
 	return C.int(n)
 }
+
+//export aspidaCountList
+func aspidaCountList(path *C.char) C.int { return C.int(engine.CountList(C.GoString(path))) }
 
 //export aspidaSetWifi
 func aspidaSetWifi(wifi C.int) { engine.SetWifi(wifi != 0) }

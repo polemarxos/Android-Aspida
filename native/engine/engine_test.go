@@ -32,24 +32,39 @@ func TestBlocklistFormats(t *testing.T) {
 0.0.0.0 localhost
 ||adserver.net^
 ||withopts.net^$third-party
+||popups.net^$popup,third-party
+||imagesonly.net^$image
+||path.net^/ads/
+||facebook.com^$third-party
+||tracker.facebook.com^$third-party
 @@||good.adserver.net^
+@@||cosmetic.adserver.net^$generichide
+example.org##.banner
+###ad
 plain.example.net
 /regex/
 `))
 	cases := map[string]bool{
-		"ads.example.com":     true,
-		"sub.ads.example.com": false, // hosts entries are exact
-		"tracker.example.org": true,
-		"other.example.org":   true,
-		"localhost":           false,
-		"adserver.net":        true,
-		"x.y.adserver.net":    true,
-		"good.adserver.net":   false,
-		"a.good.adserver.net": false,
-		"withopts.net":        false,
-		"plain.example.net":   true,
-		"example.com":         false,
-		"ADS.Example.COM.":    true,
+		"ads.example.com":       true,
+		"sub.ads.example.com":   false, // hosts entries are exact
+		"tracker.example.org":   true,
+		"other.example.org":     true,
+		"localhost":             false,
+		"adserver.net":          true,
+		"x.y.adserver.net":      true,
+		"good.adserver.net":     false,
+		"a.good.adserver.net":   false,
+		"withopts.net":          true,
+		"popups.net":            true,
+		"imagesonly.net":        false,
+		"path.net":              false,
+		"facebook.com":          false, // only blocked when embedded: never by name
+		"tracker.facebook.com":  true,
+		"cosmetic.adserver.net": true, // "don't hide page parts" is not an allow
+		"example.org":           false,
+		"plain.example.net":     true,
+		"example.com":           false,
+		"ADS.Example.COM.":      true,
 	}
 	for name, want := range cases {
 		if got := b.Blocked(name); got != want {
@@ -201,6 +216,25 @@ func TestSafeHost(t *testing.T) {
 	}
 }
 
+func TestLogSwitch(t *testing.T) {
+	resetState(10123)
+	ClearLog()
+	before := Events(0)
+	SetOptions(`{"adblock":true,"log":false}`)
+	Log.add(Event{UID: 10123, Kind: "dns", Host: "ads.example.com", Act: ActAd})
+	if Events(0) != before {
+		t.Fatal("log off but a line was recorded")
+	}
+	if !strings.Contains(Stats(), `"dnsBlocked":1`) {
+		t.Fatalf("counters must still count: %s", Stats())
+	}
+	SetOptions(`{"adblock":true,"log":true}`)
+	Log.add(Event{UID: 10123, Kind: "dns", Host: "ads.example.com", Act: ActAd})
+	if !strings.Contains(Events(0), "ads.example.com") {
+		t.Fatal("log on but nothing recorded")
+	}
+}
+
 func TestOtherUserRules(t *testing.T) {
 	resetState(10123)
 	SetRules(`{"10123":{"w":true,"m":true}}`)
@@ -295,8 +329,9 @@ func echoServer(t *testing.T, ip netip.Addr) netip.AddrPort {
 
 func resetState(uid int) {
 	SetUIDFunc(func(int, netip.AddrPort, netip.AddrPort) int { return uid })
-	SetOptions(`{"adblock":true,"sni":true,"blockQuic":true,"dns":["127.0.0.1"]}`)
+	SetOptions(`{"adblock":true,"sni":true,"blockQuic":true,"dns":["127.0.0.1"],"log":true}`)
 	SetRules(`{}`)
+	SetRoutes(`{"mode":0}`)
 	b := NewBlocklist()
 	b.BlockDomain("ads.example.com")
 	blocklist.Store(b)
@@ -408,7 +443,7 @@ func TestDirectDNSForward(t *testing.T) {
 		t.Skip("cannot listen on port 53:", err)
 	}
 	defer pc.Close()
-	SetOptions(fmt.Sprintf(`{"adblock":true,"dns":["%s"]}`, ip))
+	SetOptions(fmt.Sprintf(`{"adblock":true,"dns":["%s"],"log":true}`, ip))
 	go func() {
 		buf := make([]byte, 1500)
 		for {
@@ -487,6 +522,26 @@ func TestWireGuardMode(t *testing.T) {
 	if s := WGStatus(); !strings.Contains(s, `"tunnel":true`) || strings.Contains(s, `"handshake":0`) {
 		t.Fatalf("status %s", s)
 	}
+	// Split tunneling: with the tunnel on, an app outside it reaches the network directly,
+	// and an app inside it can only reach what is behind the tunnel.
+	direct := echoServer(t, hostIP(t))
+	if err := dialEcho(ph, direct); err == nil {
+		t.Fatal("tunnel app reached the network outside the tunnel")
+	}
+	SetRoutes(`{"mode":2,"uids":[10200]}`) // every app except this one
+	if err := dialEcho(ph, direct); err != nil {
+		t.Fatalf("app outside the tunnel: %v", err)
+	}
+	SetRoutes(`{"mode":1,"uids":[10999]}`) // only another app
+	if err := dialEcho(ph, direct); err != nil {
+		t.Fatalf("app not picked for the tunnel: %v", err)
+	}
+	SetRoutes(`{"mode":1,"uids":[10200]}`) // only this one
+	if err := dialEcho(ph, netip.MustParseAddrPort("10.66.0.1:7")); err != nil {
+		t.Fatalf("picked app through the tunnel: %v", err)
+	}
+	SetRoutes(`{"mode":0}`)
+
 	SetRules(`{"10200":{"w":true,"m":true}}`)
 	if err := dialEcho(ph, netip.MustParseAddrPort("10.66.0.1:7")); err == nil {
 		t.Fatal("blocked app reached the tunnel")

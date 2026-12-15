@@ -56,6 +56,7 @@ import com.polemarxos.aspida.engine.Control
 import com.polemarxos.aspida.engine.LogEntry
 import com.polemarxos.aspida.engine.LogStore
 import com.polemarxos.aspida.engine.Store
+import com.polemarxos.aspida.engine.TunnelMode
 import com.polemarxos.aspida.engine.VpnState
 
 @Composable
@@ -65,7 +66,7 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
     val totals by LogStore.totals.collectAsState()
     val entries by LogStore.entries.collectAsState()
     val tick by Store.changes.collectAsState()
-    val useTunnel = tick.let { Store.useTunnel }
+    val tunnelMode = tick.let { Store.tunnelMode }
     val configName = Store.activeConfig
     val hasConfigs = Store.configNames().isNotEmpty()
     val on = state is VpnState.On
@@ -109,20 +110,21 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
 
         SectionCard {
             SwitchRow(
-                "All traffic through WireGuard",
+                "WireGuard tunnel",
                 when {
-                    !hasConfigs -> "Import a WireGuard configuration first"
-                    useTunnel -> "Using \"$configName\". Nothing leaves the phone outside the tunnel."
+                    !hasConfigs -> "Add a server in the VPN tab first"
+                    tunnelMode == TunnelMode.AUTO -> "Automatic with \"$configName\" (on untrusted networks)"
+                    tunnelMode == TunnelMode.ALWAYS -> "Always on with \"$configName\""
                     else -> "Off: the firewall and ad blocker work without a tunnel"
                 },
-                checked = useTunnel && hasConfigs,
+                checked = tunnelMode != TunnelMode.OFF && hasConfigs,
                 enabled = hasConfigs,
             ) {
-                Store.useTunnel = it
+                Store.tunnelMode = if (it) TunnelMode.ALWAYS else TunnelMode.OFF
                 Control.applyOptions()
                 Control.restartIfRunning(ctx)
             }
-            if (!hasConfigs) TextButton(onClick = { onTab(Tab.TUNNEL) }) { Text("Add a WireGuard configuration") }
+            TextButton(onClick = { onTab(Tab.VPN) }) { Text(if (hasConfigs) "VPN settings" else "Add a WireGuard server") }
             SwitchRow("Ad blocking", "Ads and trackers in apps and browsers", Store.adBlock) {
                 Store.adBlock = it
                 Control.applyOptions()
@@ -184,7 +186,12 @@ private fun StatTile(label: String, value: String, modifier: Modifier, onClick: 
         modifier.clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
             .clickable(onClick = onClick).padding(16.dp),
     ) {
-        Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        Text(
+            value,
+            // Two lines (data up and down) get a smaller size so the numbers don't break.
+            style = if ('\n' in value) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, maxLines = if ('\n' in value) 2 else 1,
+        )
         Spacer(Modifier.height(2.dp))
         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

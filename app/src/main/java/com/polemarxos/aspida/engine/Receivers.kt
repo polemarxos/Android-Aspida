@@ -17,7 +17,9 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         Store.init(ctx)
         val boot = intent.action == Intent.ACTION_BOOT_COMPLETED
-        if (!Store.enabled || (boot && !Store.startOnBoot)) return
+        // At start-up: protection goes on whenever "Start with the phone" is on.
+        // After an app update: only if it was on before.
+        if (if (boot) !Store.startOnBoot else !Store.enabled) return
         if (VpnService.prepare(ctx) != null) return // permission was taken away
         runCatching { Control.start(ctx) }
     }

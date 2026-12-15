@@ -60,6 +60,8 @@ fun LogScreen(uidFilter: MutableState<Int?>) {
     val scope = rememberCoroutineScope()
     val entries by LogStore.entries.collectAsState()
     val listTotal by Blocklists.total.collectAsState()
+    val tick by Store.changes.collectAsState()
+    val logOn = tick.let { Store.logEnabled }
     var filter by rememberSaveable { mutableStateOf(LogFilter.ALL) }
     var query by rememberSaveable { mutableStateOf("") }
     var selected by remember { mutableStateOf<LogEntry?>(null) }
@@ -84,6 +86,17 @@ fun LogScreen(uidFilter: MutableState<Int?>) {
             Text("Log", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             IconButton(onClick = { LogStore.clear() }) { Icon(Icons.Default.DeleteSweep, "Clear the log") }
         }
+        Row(Modifier.padding(horizontal = 16.dp)) {
+            SwitchRow(
+                "Record connections",
+                if (logOn) "Every connection and DNS lookup is listed (kept in memory only, until Aspida stops)."
+                else "Off: nothing is recorded. Blocking works the same; the counters on Home are kept.",
+                logOn,
+            ) {
+                Store.logEnabled = it
+                Control.applyOptions()
+            }
+        }
         OutlinedTextField(
             value = query, onValueChange = { query = it },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -107,8 +120,11 @@ fun LogScreen(uidFilter: MutableState<Int?>) {
         if (shown.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    if (entries.isEmpty()) "Nothing yet. Turn protection on and the connections of your apps show up here."
-                    else "Nothing matches.",
+                    when {
+                        entries.isNotEmpty() -> "Nothing matches."
+                        !logOn -> "The log is off. Turn on \"Record connections\" to see what your apps connect to."
+                        else -> "Nothing yet. Turn protection on and the connections of your apps show up here."
+                    },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

@@ -23,6 +23,16 @@ enum class DnsChoice(val label: String, val servers: List<String>) {
     CUSTOM("Custom", emptyList()),
 }
 
+/** When the WireGuard tunnel is used. */
+enum class TunnelMode { OFF, ALWAYS, AUTO }
+
+/** Which apps go through the tunnel (the engine's route modes 0, 1, 2). */
+enum class SplitMode(val label: String) {
+    ALL("All apps"),
+    ONLY("Only the apps I choose"),
+    EXCEPT("All apps except the ones I choose"),
+}
+
 /** Settings, kept in SharedPreferences. [changes] ticks after every change so the UI can redraw. */
 object Store {
     private lateinit var p: SharedPreferences
@@ -61,9 +71,42 @@ object Store {
         get() = bool("enabled", false)
         set(v) = setBool("enabled", v)
 
-    var useTunnel: Boolean
-        get() = bool("useTunnel", false)
-        set(v) = setBool("useTunnel", v)
+    /** Off, always, or automatic (on untrusted Wi-Fi and, if chosen, on mobile data). */
+    var tunnelMode: TunnelMode
+        get() = sp.getString("tunnelMode", null)?.let { runCatching { TunnelMode.valueOf(it) }.getOrNull() }
+            ?: if (bool("useTunnel", false)) TunnelMode.ALWAYS else TunnelMode.OFF // settings from 1.1 and older
+        set(v) {
+            p.edit().putString("tunnelMode", v.name).apply(); changed()
+        }
+
+    /** The tunnel is wanted at all (always or automatically). */
+    val tunnelEnabled get() = tunnelMode != TunnelMode.OFF
+
+    /** Automatic mode: also use the tunnel on mobile data. */
+    var autoOnMobile: Boolean
+        get() = bool("autoMobile", true)
+        set(v) = setBool("autoMobile", v)
+
+    /** Automatic mode: Wi-Fi networks (names) where the tunnel is not needed. */
+    var trustedWifi: List<String>
+        get() = lines("trustedWifi")
+        set(v) = setLines("trustedWifi", v)
+
+    var splitMode: SplitMode
+        get() = runCatching { SplitMode.valueOf(sp.getString("splitMode", "") ?: "") }.getOrDefault(SplitMode.ALL)
+        set(v) {
+            p.edit().putString("splitMode", v.name).apply(); changed()
+        }
+
+    /** The apps (package names) chosen for split tunneling. */
+    var splitApps: Set<String>
+        get() = lines("splitApps").toSet()
+        set(v) = setLines("splitApps", v.sorted())
+
+    /** Record every connection in the log (off by default: only the counters are kept). */
+    var logEnabled: Boolean
+        get() = bool("log", false)
+        set(v) = setBool("log", v)
 
     var activeConfig: String
         get() = sp.getString("activeConfig", "") ?: ""

@@ -22,13 +22,14 @@ import com.polemarxos.aspida.engine.Store
 import com.polemarxos.aspida.ui.AspidaTheme
 import com.polemarxos.aspida.ui.MainScreen
 import com.polemarxos.aspida.ui.Tab
+import com.polemarxos.aspida.ui.VpnHost
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), VpnHost {
     /** The tab to show (set when a .conf file is opened with the app). */
     val tab = mutableStateOf(Tab.HOME)
 
     /** A WireGuard configuration handed to the app, waiting to be named and saved. */
-    val pendingImport = mutableStateOf<String?>(null)
+    override val pendingImport = mutableStateOf<String?>(null)
 
     private val vpnPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         if (r.resultCode == Activity.RESULT_OK) Control.start(this)
@@ -67,7 +68,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Turns protection on, asking for the VPN (and notification) permission first if needed. */
-    fun requestStart() {
+    override fun requestStart() {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
             !notifAsked
@@ -105,11 +106,11 @@ class MainActivity : ComponentActivity() {
         }
         if (text != null && text.contains("[Interface]", ignoreCase = true)) {
             pendingImport.value = text
-            tab.value = Tab.TUNNEL
+            tab.value = Tab.VPN
         }
     }
 
-    fun readUri(uri: Uri): String? = try {
+    override fun readUri(uri: Uri): String? = try {
         contentResolver.openInputStream(uri)?.use { s ->
             // A configuration is a few hundred bytes; read at most 256 KB (readNBytes needs Android 13).
             val out = java.io.ByteArrayOutputStream()
@@ -126,7 +127,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /** A file name for a picked configuration ("mullvad-se1.conf" → "mullvad-se1"). */
-    fun displayName(uri: Uri): String {
+    override fun displayName(uri: Uri): String {
         var name: String? = null
         try {
             contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->

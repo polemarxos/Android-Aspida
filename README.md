@@ -12,11 +12,11 @@ and WireGuard normally can't be used together. Aspida does all three in a single
 | | |
 |---|---|
 | **Firewall** | Block any app on Wi-Fi and/or mobile data. New apps can start blocked. Apps that don't like VPNs can skip it. |
-| **Ad blocker** | Ads, trackers and malware servers are blocked by name, with well-known lists (AdGuard DNS filter, StevenBlack, HaGeZi, OISD) and your own domains. |
+| **Ad blocker** | Choose what to block like in AdGuard: Ads, Trackers, Social widgets, Annoyances, with AdGuard and EasyList lists and your own domains. |
 | **HTTPS ad servers** | Encrypted connections announce the server's name. Aspida reads it (without decrypting anything) and stops connections to listed servers, even when an app looks names up on its own. QUIC can be blocked so apps use HTTPS that can be checked. |
-| **WireGuard** | Import your `.conf` file and send *all* traffic through your own server or VPN provider. Firewall and ad blocking keep working inside the tunnel. Kill switch: nothing leaves the phone outside it. |
+| **VPN (WireGuard)** | Import a `.conf` file, paste it or scan its QR code. Send all apps, only chosen apps, or all but chosen apps through the tunnel; always, or automatically on untrusted Wi-Fi and mobile data. Kill switch per app, all DNS through the tunnel. |
 | **App Auditor** | Every app with its sensitive permissions, the tracker libraries found in its code (AdMob, Firebase Analytics, AppsFlyer, Facebook SDK, … over 80) and when it last used the camera, microphone or location. |
-| **Log** | Every connection and DNS lookup, per app, with what was blocked and why, and the data each app sent and received. |
+| **Log** | Off by default. When on: every connection and DNS lookup, per app, with what was blocked and why. |
 
 Nothing is sent anywhere: all filtering happens on the phone.
 
@@ -30,8 +30,8 @@ Once installed, Aspida finds and installs new versions by itself.
 
 1. Tap the shield on the home screen and allow Aspida to be the VPN.
 2. **Apps**: tap the Wi-Fi or mobile icon of an app to block it there.
-3. **WireGuard**: *Import file* (or *Paste*) your configuration, then turn on *All traffic through WireGuard*.
-4. **Ad block**: choose lists, add your own domains, test a domain.
+3. **VPN**: add a server (*File*, *Paste* or *Scan QR*), choose *Always* or *Auto*, and which apps use it.
+4. **Ad block**: switch categories on or off, choose lists, add your own domains, test a domain.
 5. **Apps → Auditor**: see each app's permissions and trackers. To also see when apps last used the camera,
    microphone or location, give Aspida this permission once from a computer (USB debugging on):
    `adb shell pm grant com.polemarxos.aspida android.permission.GET_APP_OPS_STATS`
@@ -66,7 +66,9 @@ Needs JDK 17, the Android SDK with the NDK, and Go 1.26+.
 ./gradlew assembleRelease        # builds native/ for all ABIs first (native/build.sh)
 ./gradlew testDebugUnitTest      # app tests
 ./gradlew testDebugUnitTest -Pscreenshots --tests '*StoreScreenshots*'   # store/screenshots/1-3.png
-cd native && go test ./engine/   # engine tests (firewall, DNS, SNI, WireGuard end to end)
+cd native && go test ./engine/   # engine tests (firewall, DNS, SNI, WireGuard and split tunneling end to end)
+ASPIDA_LISTS=/path/to/lists go test -run TestRealLists -v ./engine/   # check the real lists
+./gradlew testDebugUnitTest -Pscreenshots --tests '*LayoutCheck*'   # every screen at 320 dp, 130 % text
 ```
 
 Every push to `main` is built and tested by GitHub Actions; a new version in `app/build.gradle.kts`

@@ -3,6 +3,7 @@ package com.polemarxos.aspida.ui
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,18 +20,24 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.TrackChanges
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.WebAssetOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,28 +51,38 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.polemarxos.aspida.engine.BlockList
 import com.polemarxos.aspida.engine.Blocklists
 import com.polemarxos.aspida.engine.Control
-import com.polemarxos.aspida.engine.DnsChoice
+import com.polemarxos.aspida.engine.ListCategory
 import com.polemarxos.aspida.engine.Native
 import com.polemarxos.aspida.engine.Store
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.NumberFormat
+
+private fun ListCategory.icon(): ImageVector = when (this) {
+    ListCategory.ADS -> Icons.Default.Campaign
+    ListCategory.TRACKERS -> Icons.Default.TrackChanges
+    ListCategory.SOCIAL -> Icons.Default.Share
+    ListCategory.ANNOYANCES -> Icons.Default.WebAssetOff
+}
 
 @Composable
 fun AdBlockScreen() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val tick by Store.changes.collectAsState()
     val total by Blocklists.total.collectAsState()
     val busy by Blocklists.busy.collectAsState()
     var errors by remember { mutableStateOf<List<String>>(emptyList()) }
     var privateDns by remember { mutableStateOf<String?>(null) }
+    val adBlock = Store.adBlock
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -77,6 +94,11 @@ fun AdBlockScreen() {
     }
 
     fun reload() = scope.launch { Blocklists.apply(ctx) }
+
+    /** After lists were switched on: fetch the new ones, then use them. */
+    fun listsChanged() = scope.launch {
+        errors = Blocklists.updateAll(ctx, onlyMissing = true)
+    }
 
     Column(
         Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -105,43 +127,14 @@ fun AdBlockScreen() {
         }
 
         SectionCard {
-            SwitchRow("Block ads and trackers", "$total names on the active lists", tick.let { Store.adBlock }) {
+            SwitchRow("Ad blocking", "${NumberFormat.getIntegerInstance().format(total)} servers blocked by the chosen lists", adBlock) {
                 Store.adBlock = it; Control.applyOptions()
             }
-            SwitchRow(
-                "Block HTTPS ad servers",
-                "Also stops encrypted connections to listed servers, by the server name every HTTPS connection announces. Catches apps that look names up on their own.",
-                Store.sniBlock, enabled = Store.adBlock,
-            ) { Store.sniBlock = it; Control.applyOptions() }
-            SwitchRow(
-                "Block QUIC",
-                "Makes apps use normal HTTPS, where ad servers can be recognised. Recommended.",
-                Store.blockQuic,
-            ) { Store.blockQuic = it; Control.applyOptions() }
         }
 
-        SectionCard("Block lists") {
-            for (l in Blocklists.all) {
-                val (time, count) = Store.listInfo(l.id)
-                Row(
-                    Modifier.fillMaxWidth().clickable {
-                        Store.setListEnabled(l.id, !Blocklists.enabled(l))
-                        scope.launch {
-                            if (Blocklists.enabled(l) && !Blocklists.file(ctx, l.id).exists()) Blocklists.download(ctx, l)?.let { errors = listOf(it) }
-                            Blocklists.apply(ctx)
-                        }
-                    },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(checked = Blocklists.enabled(l), onCheckedChange = null)
-                    Spacer(Modifier.size(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(l.name, style = MaterialTheme.typography.bodyLarge)
-                        Text(l.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (time > 0) Text("$count entries · updated ${timeAgo(time)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
+        for (c in ListCategory.entries) CategoryCard(c, enabled = adBlock, onChanged = { listsChanged() })
+
+        SectionCard("Lists") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(onClick = { scope.launch { errors = Blocklists.updateAll(ctx) } }, enabled = !busy) { Text("Update lists now") }
                 if (busy) {
@@ -151,6 +144,24 @@ fun AdBlockScreen() {
             }
             for (e in errors) Text(e, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             SwitchRow("Update every week", null, Store.autoUpdateLists) { Store.autoUpdateLists = it }
+            Text(
+                "Aspida blocks whole servers by name, for every app. Browser lists also hide parts of pages; " +
+                    "those rules can't apply here, so the counts show only the rules Aspida uses.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        SectionCard("HTTPS and QUIC") {
+            SwitchRow(
+                "Block HTTPS ad servers",
+                "Also stops encrypted connections to listed servers, by the server name every HTTPS connection announces. Catches apps that look names up on their own.",
+                Store.sniBlock, enabled = adBlock,
+            ) { Store.sniBlock = it; Control.applyOptions() }
+            SwitchRow(
+                "Block QUIC",
+                "Makes apps use normal HTTPS, where ad servers can be recognised. Recommended.",
+                Store.blockQuic,
+            ) { Store.blockQuic = it; Control.applyOptions() }
         }
 
         DomainList(
@@ -163,36 +174,60 @@ fun AdBlockScreen() {
         ) { Store.allowedDomains = Store.allowedDomains - it; reload() }
 
         TestDomain()
+    }
+}
 
-        SectionCard("DNS server") {
-            Text(
-                "Lookups that pass the filter are sent on to this server" +
-                    (if (Store.useTunnel) ", through the WireGuard tunnel." else "."),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            for (c in DnsChoice.entries) {
-                Row(
-                    Modifier.fillMaxWidth().clickable { Store.dnsChoice = c; Control.applyOptions() },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected = Store.dnsChoice == c, onClick = null)
-                    Spacer(Modifier.size(8.dp))
-                    Text(c.label + if (c == DnsChoice.TUNNEL) " (Cloudflare without a tunnel)" else "")
+@Composable
+private fun CategoryCard(c: ListCategory, enabled: Boolean, onChanged: () -> Unit) {
+    var open by rememberSaveable(c.name) { mutableStateOf(false) }
+    val lists = Blocklists.inCategory(c)
+    val on = lists.count { Blocklists.enabled(it) }
+    SectionCard {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { open = !open }) {
+            Icon(c.icon(), null, tint = if (on > 0 && enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.size(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(c.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (on == 0) "Off" else "$on of ${lists.size} lists",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Icon(
+                        if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, if (open) "Hide the lists" else "Show the lists",
+                        Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
-            if (Store.dnsChoice == DnsChoice.CUSTOM) {
-                var text by rememberSaveable { mutableStateOf(Store.customDns) }
-                OutlinedTextField(
-                    value = text, onValueChange = { text = it },
-                    label = { Text("IPv4 addresses, separated by commas") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { Store.customDns = text; Control.applyOptions() }),
-                )
-                TextButton(onClick = { Store.customDns = text; Control.applyOptions() }) { Text("Save") }
+            Switch(checked = on > 0, enabled = enabled, onCheckedChange = { Blocklists.setCategory(c, it); onChanged() })
+        }
+        Text(c.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        AnimatedVisibility(open) {
+            Column {
+                for (l in lists) {
+                    HorizontalDivider(Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    ListRow(l, enabled) { Store.setListEnabled(l.id, it); onChanged() }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun ListRow(l: BlockList, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    val (time, count) = Store.listInfo(l.id)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
+            Text(l.name, style = MaterialTheme.typography.bodyLarge)
+            Text(l.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val info = when {
+                l.asset != null -> if (count > 0) "${NumberFormat.getIntegerInstance().format(count)} servers · comes with Aspida" else "Comes with Aspida"
+                time > 0 -> "${NumberFormat.getIntegerInstance().format(count)} servers · updated ${timeAgo(time)}"
+                else -> "Downloaded when switched on"
+            }
+            Text(info, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = Blocklists.enabled(l), enabled = enabled, onCheckedChange = onChange)
     }
 }
 

@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
@@ -69,8 +70,15 @@ fun SettingsScreen(onBack: () -> Unit) {
         }
 
         SectionCard("Protection") {
-            SwitchRow("Start when the phone starts", "Turns protection back on after a restart if it was on", tick.let { Store.startOnBoot }) {
+            SwitchRow("Start with the phone", "Protection turns on by itself when the phone starts", tick.let { Store.startOnBoot }) {
                 Store.startOnBoot = it
+            }
+            if (Build.MANUFACTURER.equals("Xiaomi", true) || Build.MANUFACTURER.equals("Redmi", true) || Build.MANUFACTURER.equals("POCO", true)) {
+                Text(
+                    "On Xiaomi phones Aspida also needs \"Autostart\" to start with the phone.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(onClick = { openXiaomiAutostart(ctx) }) { Text("Open Autostart settings") }
             }
             SwitchRow("Block newly installed apps", "New apps get no internet until you allow them", Store.blockNewApps) {
                 Store.blockNewApps = it
@@ -140,6 +148,22 @@ fun SettingsScreen(onBack: () -> Unit) {
     }
 
     update?.let { u -> UpdateDialog(u) { update = null } }
+}
+
+/** Xiaomi's Autostart list (HyperOS / MIUI); falls back to the app's settings page. */
+private fun openXiaomiAutostart(ctx: Context) {
+    val tries = listOf(
+        Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+        Intent("miui.intent.action.OP_AUTO_START").addCategory(Intent.CATEGORY_DEFAULT),
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")),
+    )
+    for (i in tries) {
+        try {
+            ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        } catch (_: Exception) {
+        }
+    }
 }
 
 @SuppressLint("BatteryLife")

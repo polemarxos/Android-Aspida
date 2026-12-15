@@ -10,8 +10,9 @@ import org.json.JSONObject
 object Control {
     fun applyOptions() {
         if (!Native.available()) return
-        val tunnel = if (Store.useTunnel) Store.activeWg() else null
+        val tunnel = if (Tunnel.wanted()) Store.activeWg() else null
         val o = JSONObject()
+            .put("log", Store.logEnabled)
             .put("adblock", Store.adBlock)
             .put("sni", Store.sniBlock)
             .put("blockQuic", Store.blockQuic)
@@ -26,6 +27,15 @@ object Control {
             if (r.wifi || r.mobile) o.put(uid.toString(), JSONObject().put("w", r.wifi).put("m", r.mobile))
         }
         Native.setRules(o.toString())
+    }
+
+    /** Which apps go through the tunnel (split tunneling). */
+    fun applyRoutes() {
+        if (!Native.available()) return
+        val picked = Store.splitApps
+        val uids = Apps.apps.value.filter { it.pkg in picked }.map { it.uid }.distinct()
+        val o = JSONObject().put("mode", Store.splitMode.ordinal).put("uids", JSONArray(uids))
+        Native.setRoutes(o.toString())
     }
 
     /** Needs the user's OK to become the VPN app: the intent to show, or null when already allowed. */

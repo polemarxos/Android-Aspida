@@ -97,10 +97,13 @@ func (l *eventLog) add(e Event) {
 	e.Host = safeHost(e.Host)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	e.Seq = l.next
 	e.Time = time.Now().UnixMilli()
-	l.ring[l.next%ringSize] = e
-	l.next++
+	// The list of connections only when the user turned the log on; the counters always.
+	if o := opts.Load(); o != nil && o.Log {
+		e.Seq = l.next
+		l.ring[l.next%ringSize] = e
+		l.next++
+	}
 	a := l.app(e.UID)
 	a.Last = e.Time
 	if e.Act == ActAllowed {
