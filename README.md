@@ -19,7 +19,8 @@ and WireGuard normally can't be used together. Aspida does all three in a single
 | **Log** | Every connection and DNS lookup, per app, with what was blocked and why (can be turned off). Kept in memory only (the last few thousand lines, a few MB at most), never written to storage. |
 | **Statistics** | Ads and connections blocked, data per app. Kept across updates and restarts (one tiny file, saved at most every 15 minutes); reset in Settings. |
 
-Nothing is sent anywhere: all filtering happens on the phone. Protection starts by itself with the phone.
+Nothing is sent anywhere: all filtering happens on the phone. Protection starts by itself with the phone,
+and reconnects by itself when you move between Wi-Fi and mobile data.
 
 <p align="center">
   <img src="store/screenshots/1.png" width="24%" alt="Home">

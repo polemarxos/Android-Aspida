@@ -1,5 +1,8 @@
 # Changes
 
+## 1.3.3
+- **Fixed: no internet after switching between Wi-Fi and mobile data.** When the phone moves to another network, Aspida now restarts its VPN by itself (about a second): the WireGuard server is looked up again for the new network and every app reconnects at once.
+
 ## 1.3.2
 - The log is **on by default** again. It stays in memory only and never grows past a few MB (the newest few thousand lines). You can still turn it off in the Log tab.
 

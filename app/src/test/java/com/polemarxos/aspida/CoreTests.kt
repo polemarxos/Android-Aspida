@@ -133,6 +133,17 @@ class CoreTests {
     }
 
     @Test
+    fun networkSwitch() {
+        val w = com.polemarxos.aspida.engine.NetworkSwitch()
+        assertFalse(w.update(100)) // first news after starting without a known network
+        w.start(100) // the VPN was built on network 100 (Wi-Fi)
+        assertFalse(w.update(100)) // signal or speed changed: same network
+        assertTrue(w.update(200)) // moved to mobile data
+        assertFalse(w.update(200))
+        assertTrue(w.update(100)) // and back
+    }
+
+    @Test
     fun versions() {
         assertTrue(Versions.isNewer("1.0.10", "1.0.9"))
         assertFalse(Versions.isNewer("v1.0.0", "1.0.0"))

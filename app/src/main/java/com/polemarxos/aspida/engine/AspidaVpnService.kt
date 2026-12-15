@@ -201,11 +201,19 @@ class AspidaVpnService : VpnService() {
             val wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
             Native.setWifi(wifi)
-            setUnderlyingNetworks(arrayOf(network))
             Tunnel.onWifi = wifi
             Tunnel.ssid = if (!wifi) null else
                 Tunnel.cleanSsid((caps.transportInfo as? WifiInfo)?.ssid) ?: legacySsid()
-            checkTunnelChoice()
+            if (networkSwitch.update(network.networkHandle)) {
+                // Moved to another network: rebuild the VPN so nothing stays tied to the old one
+                // (the WireGuard server's address is looked up again, all apps reconnect at once).
+                setUnderlyingNetworks(arrayOf(network))
+                restartForNewNetwork()
+            } else if (underlying != network) {
+                setUnderlyingNetworks(arrayOf(network))
+                checkTunnelChoice()
+            }
+            underlying = network
         }
         // From Android 12 the Wi-Fi name comes only to callbacks asking for location info.
         val cb = if (Build.VERSION.SDK_INT >= 31) {
@@ -213,6 +221,7 @@ class AspidaVpnService : VpnService() {
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = changed(network, caps)
                 override fun onLost(network: Network) {
                     setUnderlyingNetworks(null)
+                    underlying = null
                 }
             }
         } else {
@@ -220,6 +229,7 @@ class AspidaVpnService : VpnService() {
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = changed(network, caps)
                 override fun onLost(network: Network) {
                     setUnderlyingNetworks(null)
+                    underlying = null
                 }
             }
         }
@@ -236,12 +246,27 @@ class AspidaVpnService : VpnService() {
     /** The network right now, before the VPN is built (the callback follows changes later). */
     private fun readNetworkNow() {
         val cm = getSystemService(ConnectivityManager::class.java)
-        val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) } ?: return
+        val net = cm.activeNetwork
+        val caps = net?.let { cm.getNetworkCapabilities(it) } ?: return
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
+        networkSwitch.start(net.networkHandle)
         val wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
         Tunnel.onWifi = wifi
         Native.setWifi(wifi)
         Tunnel.ssid = if (wifi) Tunnel.cleanSsid((caps.transportInfo as? WifiInfo)?.ssid) ?: legacySsid() else null
+    }
+
+    private val networkSwitch = NetworkSwitch()
+    private var underlying: Network? = null
+    private var switchJob: Job? = null
+
+    /** A short wait first, so a flickering connection doesn't rebuild the VPN again and again. */
+    private fun restartForNewNetwork() {
+        switchJob?.cancel()
+        switchJob = scope.launch {
+            delay(2000)
+            if (_state.value is VpnState.On) startLock.withLock { startVpn() }
+        }
     }
 
     /** Automatic mode: the network changed so that the tunnel should go on or off. */
