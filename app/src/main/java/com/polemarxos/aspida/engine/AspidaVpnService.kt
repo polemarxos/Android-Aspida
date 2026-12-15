@@ -124,6 +124,9 @@ class AspidaVpnService : VpnService() {
             StatsStore.restore(this)
             if (Apps.apps.value.isEmpty()) Apps.load(this)
             readNetworkNow()
+            // Aspida's own connections (WireGuard, list downloads) go out on exactly this network,
+            // so right after a switch WireGuard doesn't send its first packets on the old one.
+            bindToNetwork(followed)
             Control.applyOptions()
             Control.applyRules()
             Control.applyRoutes()
@@ -325,8 +328,13 @@ class AspidaVpnService : VpnService() {
         waitingForNetwork = true
         if (Native.available()) Native.stop()
         runCatching { setUnderlyingNetworks(null) }
+        bindToNetwork(null)
         _state.value = VpnState.Starting
         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification("Waiting for the network…", why))
+    }
+
+    private fun bindToNetwork(net: Network?) {
+        runCatching { getSystemService(ConnectivityManager::class.java).bindProcessToNetwork(net) }
     }
 
     /** The real network Android uses now (never a VPN), or null. */
@@ -383,7 +391,11 @@ class AspidaVpnService : VpnService() {
 
     /** The network right now, before the VPN is built. */
     private fun readNetworkNow() {
-        val net = mainNetwork() ?: return
+        val net = mainNetwork()
+        if (net == null) {
+            followed = null
+            return
+        }
         updateNetworkInfo(net)
         builtOn = net.networkHandle
     }
@@ -473,6 +485,7 @@ class AspidaVpnService : VpnService() {
         netCallback?.let { runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } }
         netCallback = null
         releaseMobileRequest()
+        bindToNetwork(null)
         pkgReceiver?.let { runCatching { unregisterReceiver(it) } }
         pkgReceiver = null
         shutdownReceiver?.let { runCatching { unregisterReceiver(it) } }

@@ -1,5 +1,8 @@
 # Changes
 
+## 1.4.1
+- Faster reconnect after a network switch: WireGuard now goes out on exactly the new network, so it doesn't lose its first tries on the old one (your log showed up to 20 seconds without DNS answers right after switching to Wi-Fi).
+
 ## 1.4.0
 - **New way of switching networks (your idea):** when the phone moves between Wi-Fi and mobile data, Aspida stops everything (VPN, ad blocking, firewall, WireGuard), lets Android switch freely, and starts everything again as soon as the new network works. The notification shows "Waiting for the network…" meanwhile.
 - Aspida now watches the real networks itself (Android sometimes reported Aspida's own VPN as the main network, so switches were missed).
