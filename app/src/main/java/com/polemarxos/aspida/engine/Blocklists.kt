@@ -73,6 +73,11 @@ object Blocklists {
     /** Entries in the active block list. */
     val total: StateFlow<Int> = _total
 
+    /** For the store screenshots only. */
+    internal fun showDemo(total: Int) {
+        _total.value = total
+    }
+
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy
 

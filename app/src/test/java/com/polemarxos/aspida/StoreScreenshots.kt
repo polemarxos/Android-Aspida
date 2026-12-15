@@ -1,6 +1,8 @@
 package com.polemarxos.aspida
 
 import android.app.Application
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -15,6 +17,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -39,7 +42,10 @@ import com.polemarxos.aspida.engine.Store
 import com.polemarxos.aspida.engine.Totals
 import com.polemarxos.aspida.engine.TunnelMode
 import com.polemarxos.aspida.engine.VpnState
+import com.polemarxos.aspida.ui.AdBlockScreen
 import com.polemarxos.aspida.ui.AppsTab
+import com.polemarxos.aspida.ui.VpnHost
+import com.polemarxos.aspida.ui.VpnScreen
 import com.polemarxos.aspida.ui.AspidaTheme
 import com.polemarxos.aspida.ui.HomeScreen
 import com.polemarxos.aspida.ui.LogScreen
@@ -91,8 +97,35 @@ class StoreScreenshots {
         compose.onRoot().captureRoboImage("$dir/$name.png")
     }
 
+    // Agora shows 3 pictures: 1 is the cover (Home); 2 and 3 each show two screens side by side.
     @Test fun a1_home() = shoot("1", Tab.HOME) { HomeScreen(onStart = {}, onSettings = {}, onTab = {}) }
-    @Test fun a2_apps() = shoot("2", Tab.APPS) { AppsTab(onShowLog = {}) }
-    @Test fun a3_auditor() = shoot("3", Tab.APPS) { AppsTab(onShowLog = {}, auditFirst = true) }
-    @Test fun a4_log() = shoot("4", Tab.LOG) { LogScreen(remember { mutableStateOf<Int?>(null) }) }
+    @Test fun a2_vpn() = shoot("parts/vpn", Tab.VPN) { VpnScreen(host) }
+    @Test fun a3_adblock() = shoot("parts/adblock", Tab.ADS) { AdBlockScreen() }
+    @Test fun a4_firewall() = shoot("parts/firewall", Tab.APPS) { AppsTab(onShowLog = {}) }
+    @Test fun a5_auditor() = shoot("parts/auditor", Tab.APPS) { AppsTab(onShowLog = {}, auditFirst = true) }
+
+    @Test fun a6_combine() {
+        sideBySide("2", "vpn", "adblock")
+        sideBySide("3", "firewall", "auditor")
+    }
+
+    private val host = object : VpnHost {
+        override val pendingImport: MutableState<String?> = mutableStateOf(null)
+        override fun readUri(uri: Uri): String? = null
+        override fun displayName(uri: Uri) = "tunnel"
+        override fun requestStart() {}
+    }
+
+    /** Two screens next to each other in one picture, on the app's background colour. */
+    private fun sideBySide(name: String, left: String, right: String) {
+        val a = BitmapFactory.decodeFile("$dir/parts/$left.png") ?: error("missing $left (run the whole class)")
+        val b = BitmapFactory.decodeFile("$dir/parts/$right.png") ?: error("missing $right")
+        val gap = 48
+        val out = Bitmap.createBitmap(a.width + b.width + gap * 3, maxOf(a.height, b.height) + gap * 2, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        c.drawColor(android.graphics.Color.rgb(0x0A, 0x11, 0x1B))
+        c.drawBitmap(a, gap.toFloat(), gap.toFloat(), null)
+        c.drawBitmap(b, (a.width + gap * 2).toFloat(), gap.toFloat(), null)
+        java.io.File("$dir/$name.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
 }

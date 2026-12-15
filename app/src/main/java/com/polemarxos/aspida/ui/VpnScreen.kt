@@ -389,7 +389,8 @@ private fun StatusCard(state: VpnState, hasServers: Boolean, onConnect: () -> Un
     val tunnelName = on?.tunnel
     LaunchedEffect(tunnelName) {
         while (tunnelName != null) {
-            if (Native.available()) st = runCatching { JSONObject(Native.wgStatus()) }.getOrDefault(JSONObject())
+            val js = Tunnel.demoStatus ?: if (Native.available()) Native.wgStatus() else null
+            if (js != null) st = runCatching { JSONObject(js) }.getOrDefault(JSONObject())
             delay(1000)
         }
     }

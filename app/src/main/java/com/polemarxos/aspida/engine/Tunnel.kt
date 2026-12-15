@@ -7,6 +7,9 @@ object Tunnel {
     /** The Wi-Fi name, or null when unknown (no location permission, or not on Wi-Fi). */
     @Volatile var ssid: String? = null
 
+    /** For the store screenshots only: a WireGuard status to show instead of the engine's. */
+    @Volatile internal var demoStatus: String? = null
+
     /** Wi-Fi names come in quotes, or as "<unknown ssid>" when Android doesn't tell. */
     fun cleanSsid(raw: String?): String? =
         raw?.removeSurrounding("\"")?.takeIf { it.isNotBlank() && it != "<unknown ssid>" && it != "0x" }
