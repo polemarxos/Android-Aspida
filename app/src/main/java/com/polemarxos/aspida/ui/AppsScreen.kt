@@ -1,5 +1,6 @@
 package com.polemarxos.aspida.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -16,6 +17,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.RemoveModerator
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
@@ -68,17 +71,19 @@ fun AppsScreen(onShowLog: (Int) -> Unit) {
     val showSystem = tick.let { Store.showSystemApps }
     var query by rememberSaveable { mutableStateOf("") }
     var blockedOnly by rememberSaveable { mutableStateOf(false) }
+    var skipsOnly by rememberSaveable { mutableStateOf(false) }
     var byActivity by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<AppInfo?>(null) }
 
-    val shown = remember(apps, rules, showSystem, query, blockedOnly, byActivity, if (byActivity) stats else null) {
+    val shown = remember(apps, rules, showSystem, query, blockedOnly, skipsOnly, byActivity, if (byActivity) stats else null) {
         val q = query.trim().lowercase()
         apps.asSequence()
             .filter { it.internet }
             .filter { showSystem || !it.system || rules.containsKey(it.pkg) }
             .filter { q.isEmpty() || it.label.lowercase().contains(q) || it.pkg.contains(q) }
-            .filter { !blockedOnly || rules[it.pkg]?.isDefault == false }
+            .filter { !blockedOnly || rules[it.pkg]?.let { r -> !r.bypass && (r.wifi || r.mobile) } == true }
+            .filter { !skipsOnly || rules[it.pkg]?.bypass == true }
             .let { s -> if (byActivity) s.sortedByDescending { stats[it.uid]?.last ?: 0 } else s }
             .toList()
     }
@@ -87,13 +92,21 @@ fun AppsScreen(onShowLog: (Int) -> Unit) {
         val old = rules[app.pkg] ?: AppRule()
         Store.setRule(app.pkg, rule)
         Control.applyRules()
-        if (old.bypass != rule.bypass) Control.restartIfRunning(ctx)
+        if (old.bypass != rule.bypass) {
+            Control.restartIfRunning(ctx)
+            Toast.makeText(
+                ctx,
+                if (rule.bypass) "${app.label} now skips Aspida: direct, without VPN, WireGuard, firewall or ad blocking"
+                else "${app.label} is protected by Aspida again",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "Tap the Wi-Fi or mobile icon to block an app.",
+                "Shield: protected by Aspida. Wi-Fi / mobile: allowed. Tap an icon to change it.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
             )
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
@@ -125,6 +138,7 @@ fun AppsScreen(onShowLog: (Int) -> Unit) {
         ) {
             FilterChip(showSystem, { Store.showSystemApps = !showSystem }, label = { Text("System apps") })
             FilterChip(blockedOnly, { blockedOnly = !blockedOnly }, label = { Text("Blocked") })
+            FilterChip(skipsOnly, { skipsOnly = !skipsOnly }, label = { Text("Skip Aspida") })
             FilterChip(byActivity, { byActivity = !byActivity }, label = { Text("Recent") })
         }
         LazyColumn(Modifier.fillMaxSize()) {
@@ -162,18 +176,27 @@ private fun AppRow(app: AppInfo, rule: AppRule, st: AppStats?, onClick: () -> Un
             }
             Text(line, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        IconButton(onClick = { onRule(rule.copy(wifi = !rule.wifi)) }) {
+        val off = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+        IconButton(onClick = { onRule(rule.copy(bypass = !rule.bypass)) }, Modifier.size(42.dp)) {
+            Icon(
+                if (rule.bypass) Icons.Default.RemoveModerator else Icons.Default.Shield,
+                if (rule.bypass) "Skips Aspida" else "Protected by Aspida",
+                tint = if (rule.bypass) Danger else MaterialTheme.colorScheme.tertiary,
+            )
+        }
+        // An app that skips Aspida can't be blocked: Aspida doesn't see it.
+        IconButton(onClick = { onRule(rule.copy(wifi = !rule.wifi)) }, Modifier.size(42.dp), enabled = !rule.bypass) {
             Icon(
                 if (rule.wifi) Icons.Default.WifiOff else Icons.Default.Wifi,
                 if (rule.wifi) "Blocked on Wi-Fi" else "Allowed on Wi-Fi",
-                tint = if (rule.wifi) Danger else MaterialTheme.colorScheme.tertiary,
+                tint = if (rule.bypass) off else if (rule.wifi) Danger else MaterialTheme.colorScheme.tertiary,
             )
         }
-        IconButton(onClick = { onRule(rule.copy(mobile = !rule.mobile)) }) {
+        IconButton(onClick = { onRule(rule.copy(mobile = !rule.mobile)) }, Modifier.size(42.dp), enabled = !rule.bypass) {
             Icon(
                 if (rule.mobile) Icons.Default.SignalCellularOff else Icons.Default.SignalCellularAlt,
                 if (rule.mobile) "Blocked on mobile data" else "Allowed on mobile data",
-                tint = if (rule.mobile) Danger else MaterialTheme.colorScheme.tertiary,
+                tint = if (rule.bypass) off else if (rule.mobile) Danger else MaterialTheme.colorScheme.tertiary,
             )
         }
     }

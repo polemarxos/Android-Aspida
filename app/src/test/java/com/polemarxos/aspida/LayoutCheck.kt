@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -90,7 +91,10 @@ class LayoutCheck {
         com.polemarxos.aspida.ui.UpdateCheck.update.value = null
         shot("update-all", { com.polemarxos.aspida.ui.UpdateAllDialog {} })
     }
-    @Test fun firewall() = shot("firewall", { AppsTab({}) })
+    @Test fun firewall() {
+        Store.setRule("com.example.game", com.polemarxos.aspida.engine.AppRule(bypass = true))
+        shot("firewall", { AppsTab({}) })
+    }
     @Test fun firewallDetail() = shot("firewall-detail", { AppsTab({}) }) { click("Chat") }
     @Test fun auditor() = shot("auditor", { AppsTab({}, auditFirst = true) })
     @Test fun auditorDetail() = shot("auditor-detail", { AppsTab({}, auditFirst = true) }) { click("Puzzle Game") }
@@ -118,7 +122,11 @@ class LayoutCheck {
 
     @Test fun vpnPicker() {
         Store.splitMode = SplitMode.EXCEPT
+        // An app that skips Aspida completely isn't offered for split tunneling.
+        Store.setRule("com.example.game", com.polemarxos.aspida.engine.AppRule(bypass = true))
         shot("vpn-picker", { VpnScreen(host) }) { click("Choose apps") }
+        compose.onAllNodesWithText("Puzzle Game").assertCountEquals(0)
+        compose.onAllNodesWithText("Browser").assertCountEquals(1)
     }
 
     @Test fun settings() = shot("settings", { SettingsScreen {} })

@@ -1,5 +1,11 @@
 # Changes
 
+## 1.4.5
+- **Shield icon in Apps:** each app now has a shield before the Wi-Fi and mobile icons. Shield = protected by Aspida; crossed shield = the app skips Aspida completely and connects directly (no VPN, WireGuard, firewall or ad blocking). Tap it to switch.
+- New "Skip Aspida" filter in Apps shows all apps that skip Aspida.
+- The extra "Skip Aspida completely" card in the VPN tab is gone: it's set in one place, Apps.
+- Split tunneling no longer lists apps that skip Aspida completely (they never reach the tunnel anyway).
+
 ## 1.4.4
 - **Skip Aspida completely:** new card in the VPN tab to pick apps that connect directly, as if Aspida were off (no VPN, WireGuard, firewall or ad blocking). The same switch is in each app's page in Apps, now called "Skip Aspida completely".
 

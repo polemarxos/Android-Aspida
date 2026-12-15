@@ -83,7 +83,6 @@ import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import com.polemarxos.aspida.engine.AppInfo
 import com.polemarxos.aspida.engine.Apps
-import com.polemarxos.aspida.engine.AppRule
 import com.polemarxos.aspida.engine.AspidaVpnService
 import com.polemarxos.aspida.engine.Control
 import com.polemarxos.aspida.engine.DnsChoice
@@ -131,7 +130,6 @@ fun VpnScreen(activity: VpnHost) {
     var renaming by remember { mutableStateOf<String?>(null) }
     var paste by remember { mutableStateOf(false) }
     var picker by remember { mutableStateOf(false) }
-    var skipPicker by remember { mutableStateOf(false) }
 
     val pending by activity.pendingImport
     LaunchedEffect(pending) {
@@ -282,7 +280,8 @@ fun VpnScreen(activity: VpnHost) {
                 }
             }
             if (Store.splitMode != SplitMode.ALL) {
-                val count = Store.splitApps.size
+                val skipping = Store.rules().filterValues { it.bypass }.keys
+                val count = (Store.splitApps - skipping).size
                 Button(onClick = { picker = true }) {
                     Text(if (count == 0) "Choose apps" else "Choose apps ($count chosen)")
                 }
@@ -291,21 +290,9 @@ fun VpnScreen(activity: VpnHost) {
                 }
             }
             Text(
-                "Other apps still get the firewall and ad blocking.",
+                "Apps that skip the tunnel still get the firewall and ad blocking. Apps that skip Aspida completely (shield in Apps) aren't listed here.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-
-        // ---- apps outside Aspida ----
-        SectionCard("Skip Aspida completely") {
-            val skipping = Store.rules().count { it.value.bypass }
-            Text(
-                "These apps connect directly, as if Aspida were off: no VPN, no WireGuard, no firewall, no ad blocking. For apps that don't work with any VPN, like Android Auto.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Button(onClick = { skipPicker = true }) {
-                Text(if (skipping == 0) "Choose apps" else "Choose apps ($skipping chosen)")
-            }
         }
 
         // ---- protection ----
@@ -348,25 +335,6 @@ fun VpnScreen(activity: VpnHost) {
     }
 
     if (picker) AppPicker { picker = false }
-    if (skipPicker) {
-        val ctx = LocalContext.current
-        val before = remember { Store.rules().filterValues { it.bypass }.keys }
-        AppPicker(
-            title = "Apps that skip Aspida",
-            initial = before,
-            save = { chosen ->
-                if (chosen != before) {
-                    val rules = Store.rules()
-                    Store.setRules(
-                        (chosen + before).associateWith { pkg ->
-                            (rules[pkg] ?: AppRule()).copy(bypass = pkg in chosen)
-                        },
-                    )
-                    Control.restartIfRunning(ctx)
-                }
-            },
-        ) { skipPicker = false }
-    }
 
     if (paste) {
         var text by remember { mutableStateOf("") }
@@ -606,6 +574,8 @@ private fun AppPicker(
     title: String = if (Store.splitMode == SplitMode.ONLY) "Apps that use the tunnel" else "Apps that skip the tunnel",
     initial: Set<String> = Store.splitApps,
     save: (Set<String>) -> Unit = { Store.splitApps = it; Control.applyRoutes() },
+    // Split tunneling: apps that skip Aspida completely aren't offered (the tunnel can't reach them).
+    hidden: Set<String> = Store.rules().filterValues { it.bypass }.keys,
     onDone: () -> Unit,
 ) {
     val apps by Apps.apps.collectAsState()
@@ -618,7 +588,7 @@ private fun AppPicker(
     }
     val shown = remember(apps, query, system, chosen) {
         val q = query.trim().lowercase()
-        apps.filter { it.internet && (system || !it.system || it.pkg in chosen) }
+        apps.filter { it.internet && it.pkg !in hidden && (system || !it.system || it.pkg in chosen) }
             .filter { q.isEmpty() || it.label.lowercase().contains(q) || it.pkg.contains(q) }
             .sortedWith(compareBy<AppInfo>({ it.pkg !in chosen }, { it.label.lowercase() }))
     }
@@ -637,7 +607,8 @@ private fun AppPicker(
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
                 FilterChip(system, { system = !system }, label = { Text("System apps") })
-                if (chosen.isNotEmpty()) FilterChip(false, { chosen = emptySet() }, label = { Text("Clear (${chosen.size})") })
+                val visible = (chosen - hidden).size
+                if (visible > 0) FilterChip(false, { chosen = chosen intersect hidden }, label = { Text("Clear ($visible)") })
             }
         }
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 560.dp)) {
