@@ -103,9 +103,9 @@ object Store {
         get() = lines("splitApps").toSet()
         set(v) = setLines("splitApps", v.sorted())
 
-    /** Record every connection in the log (off by default: only the counters are kept). */
+    /** Record every connection in the log (on by default; in memory only, at most a few MB). */
     var logEnabled: Boolean
-        get() = bool("log", false)
+        get() = bool("log", true)
         set(v) = setBool("log", v)
 
     var activeConfig: String

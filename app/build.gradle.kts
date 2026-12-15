@@ -6,10 +6,10 @@ plugins {
 
 // The app version. Bump it (and add a section to CHANGES.md) for every release:
 // a push to main with a version that has no GitHub release yet publishes one.
-val appVersion = "1.3.1"
+val appVersion = "1.3.2"
 
 // Goes up by exactly 1 with every release.
-val appVersionCode = 10006
+val appVersionCode = 10007
 
 // The network engine (native/, Go) is built with the NDK into this folder.
 val nativeOut = layout.buildDirectory.dir("jniLibs")

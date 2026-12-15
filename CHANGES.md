@@ -1,5 +1,8 @@
 # Changes
 
+## 1.3.2
+- The log is **on by default** again. It stays in memory only and never grows past a few MB (the newest few thousand lines). You can still turn it off in the Log tab.
+
 ## 1.3.1
 - **Statistics are kept** when Aspida updates, the phone restarts or protection is turned off. Home shows since when they count; Settings → Statistics can reset them.
 - Clearing the log no longer resets the statistics.

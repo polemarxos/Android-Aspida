@@ -16,7 +16,7 @@ and WireGuard normally can't be used together. Aspida does all three in a single
 | **HTTPS ad servers** | Encrypted connections announce the server's name. Aspida reads it (without decrypting anything) and stops connections to listed servers, even when an app looks names up on its own. QUIC can be blocked so apps use HTTPS that can be checked. |
 | **VPN (WireGuard)** | Keep several servers: add them from a `.conf` file, by pasting or by scanning a QR code, rename them and switch with one tap (also from Home). Send all apps, only chosen apps, or all but chosen apps through the tunnel; always, or automatically on untrusted Wi-Fi and mobile data. Kill switch per app, all DNS through the tunnel. |
 | **App Auditor** | Every app with its sensitive permissions, the tracker libraries found in its code (AdMob, Firebase Analytics, AppsFlyer, Facebook SDK, … over 80) and when it last used the camera, microphone or location. |
-| **Log** | Off by default. When on: every connection and DNS lookup, per app, with what was blocked and why. Kept in memory only, never written to storage. |
+| **Log** | Every connection and DNS lookup, per app, with what was blocked and why (can be turned off). Kept in memory only (the last few thousand lines, a few MB at most), never written to storage. |
 | **Statistics** | Ads and connections blocked, data per app. Kept across updates and restarts (one tiny file, saved at most every 15 minutes); reset in Settings. |
 
 Nothing is sent anywhere: all filtering happens on the phone. Protection starts by itself with the phone.
