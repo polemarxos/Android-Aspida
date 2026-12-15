@@ -72,6 +72,7 @@ class AspidaVpnService : VpnService() {
         @Volatile var debugMtu = 0
         @Volatile var debugIpv6 = false
         @Volatile var debugNetworkIpv6 = false
+        @Volatile var debugCallbackNetwork = "-"
         private val history = ArrayDeque<String>()
 
         /** The last times the VPN was built and why, newest last. */
@@ -210,7 +211,6 @@ class AspidaVpnService : VpnService() {
             while (isActive) {
                 LogStore.poll()
                 StatsStore.save(this@AspidaVpnService)
-                checkMissedSwitch()
                 val now = System.currentTimeMillis()
                 if (now - lastNotif >= 10_000) {
                     lastNotif = now
@@ -234,6 +234,7 @@ class AspidaVpnService : VpnService() {
             val name = if (!wifi) null else Tunnel.cleanSsid((caps.transportInfo as? WifiInfo)?.ssid) ?: legacySsid()
             Tunnel.ssid = if (wifi && name == null && network == underlying) Tunnel.ssid else name
             releaseMobileRequest()
+            debugCallbackNetwork = "$network (${if (wifi) "Wi-Fi" else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) "mobile data" else "other"}, working: ${caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)})"
             if (network != underlying) note("network: now ${if (wifi) "Wi-Fi" else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) "mobile data" else "other"}")
             if (networkSwitch.update(network.networkHandle)) {
                 // Moved to another network: rebuild the VPN so nothing stays tied to the old one
@@ -281,6 +282,7 @@ class AspidaVpnService : VpnService() {
      *  come up by itself), ask Android for mobile data. */
     private fun lost() {
         note("network: lost")
+        debugCallbackNetwork = "lost"
         setUnderlyingNetworks(null)
         underlying = null
         lostJob?.cancel()
@@ -310,22 +312,6 @@ class AspidaVpnService : VpnService() {
         runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(cb) }
     }
 
-    /** A network change the callback didn't report: found by comparing now and then. */
-    private var mismatches = 0
-
-    private fun checkMissedSwitch() {
-        if (_state.value !is VpnState.On || switchJob?.isActive == true) return
-        val now = getSystemService(ConnectivityManager::class.java).activeNetwork?.networkHandle ?: return
-        val built = builtOn ?: return
-        mismatches = if (now != built) mismatches + 1 else 0
-        if (mismatches >= 3) {
-            mismatches = 0
-            debugNetworkRestarts++
-            note("rebuilt: network changed (found by check)")
-            scope.launch { startLock.withLock { startVpn() } }
-        }
-    }
-
     /** Before Android 12 the Wi-Fi name comes from WifiManager. */
     @Suppress("DEPRECATION")
     private fun legacySsid(): String? =
@@ -334,7 +320,9 @@ class AspidaVpnService : VpnService() {
     /** The network right now, before the VPN is built (the callback follows changes later). */
     private fun readNetworkNow() {
         val cm = getSystemService(ConnectivityManager::class.java)
-        val net = cm.activeNetwork
+        // The default-network callback is the one source of truth once it has spoken; before
+        // that (first start) the active network.
+        val net = underlying ?: cm.activeNetwork
         val caps = net?.let { cm.getNetworkCapabilities(it) } ?: return
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
         networkSwitch.start(net.networkHandle)
@@ -365,7 +353,7 @@ class AspidaVpnService : VpnService() {
             if (_state.value !is VpnState.On) return@launch
             // Back on the network the VPN was built on (a short hop to mobile data and back,
             // as Xiaomi's "dual acceleration" does): nothing to rebuild.
-            val now = getSystemService(ConnectivityManager::class.java).activeNetwork?.networkHandle
+            val now = underlying?.networkHandle
             if (now != null && now == builtOn) {
                 networkSwitch.start(now)
                 note("network hop ignored (back on the same network)")

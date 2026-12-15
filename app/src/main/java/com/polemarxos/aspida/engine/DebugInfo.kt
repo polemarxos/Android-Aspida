@@ -69,10 +69,33 @@ object DebugInfo {
             if (mode == "hostname") "$mode ($host)" else mode
         }.getOrNull()
         appendLine("Private DNS: ${privateDns ?: "unknown"}")
+        appendLine("main network (Android): ${runCatching { ctx.getSystemService(ConnectivityManager::class.java).activeNetwork }.getOrNull() ?: "none"}")
+        appendLine("main network (Aspida follows): ${AspidaVpnService.debugCallbackNetwork}")
+        allNetworks(ctx).forEach { appendLine(it) }
         appendLine()
 
         appendLine("[Engine]")
         appendLine(if (Native.available()) Native.diagnostics() else "not loaded")
+    }
+
+    /** Every network the phone has right now, with Android's own "has internet" check. */
+    @Suppress("DEPRECATION")
+    private fun allNetworks(ctx: Context): List<String> {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        return runCatching {
+            cm.allNetworks.mapNotNull { n ->
+                val c = cm.getNetworkCapabilities(n) ?: return@mapNotNull null
+                val type = when {
+                    c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+                    c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                    c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile data"
+                    else -> "other"
+                }
+                "  network $n: $type, internet: ${c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)}, " +
+                    "working (checked by Android): ${c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)}, " +
+                    "sign-in page: ${c.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)}"
+            }
+        }.getOrDefault(emptyList())
     }
 
     private fun network(ctx: Context): String {

@@ -1,5 +1,9 @@
 # Changes
 
+## 1.3.10
+- Aspida now follows only Android's "main network" updates when deciding to rebuild the VPN. The extra check added in 1.3.9 could disagree with them and move the VPN back to mobile data right after Wi-Fi connected; it is removed.
+- The debug log lists every network the phone has (Wi-Fi, mobile data) with Android's own "working" check, and which one Aspida follows.
+
 ## 1.3.9
 - **Wi-Fi off → mobile data:** if no network takes over within 3 seconds, Aspida asks Android for mobile data. It also checks every few seconds that the VPN is built on the network the phone really uses, and rebuilds it if a switch was missed.
 - Apps that skip the tunnel no longer try IPv6 on a network without IPv6 (Google Play was failing many times before using IPv4).
