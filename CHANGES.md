@@ -1,5 +1,9 @@
 # Changes
 
+## 1.4.6
+- **WireGuard reconnects by itself** when its connection dies silently (no handshake for 4 minutes while sending, or much sent and nothing coming back for a minute). The debug log's history shows when and why.
+- Debug log: a burst of unanswered DNS lookups is now one line, so other problems stay visible.
+
 ## 1.4.5
 - **Shield icon in Apps:** each app now has a shield before the Wi-Fi and mobile icons. Shield = protected by Aspida; crossed shield = the app skips Aspida completely and connects directly (no VPN, WireGuard, firewall or ad blocking). Tap it to switch.
 - New "Skip Aspida" filter in Apps shows all apps that skip Aspida.

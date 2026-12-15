@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -130,12 +132,21 @@ func dnsReceived(client netip.AddrPort, msg []byte) {
 func dnsSweep() {
 	dnsWaitMu.Lock()
 	defer dnsWaitMu.Unlock()
+	var names []string
+	lost := 0
 	for k, t := range dnsWait {
 		if time.Since(t.at) > 5*time.Second {
 			delete(dnsWait, k)
 			diag.dnsLost.Add(1)
-			diag.problem("DNS: no answer for %s", safeHost(t.name))
+			lost++
+			if n := safeHost(t.name); len(names) < 4 && !slices.Contains(names, n) {
+				names = append(names, n)
+			}
 		}
+	}
+	// One line per check, so a burst doesn't push other problems out of the list.
+	if lost > 0 {
+		diag.problem("DNS: %d lookups got no answer (%s)", lost, strings.Join(names, ", "))
 	}
 }
 

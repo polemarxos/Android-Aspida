@@ -218,6 +218,7 @@ class AspidaVpnService : VpnService() {
             while (isActive) {
                 LogStore.poll()
                 StatsStore.save(this@AspidaVpnService)
+                checkWireGuard()
                 val now = System.currentTimeMillis()
                 if (now - lastNotif >= 10_000) {
                     lastNotif = now
@@ -226,6 +227,53 @@ class AspidaVpnService : VpnService() {
                 delay(if (LogStore.uiVisible) 1000 else 5000)
             }
         }
+    }
+
+    // ---- WireGuard watchdog ----
+    // A WireGuard connection can die without any error (the server restarts, the router forgets
+    // the connection). With keepalive the handshake repeats every 2 minutes while connected, so
+    // no handshake for 4 minutes, or nothing coming back while much is sent, means it's gone:
+    // reconnect, at most once a minute.
+
+    private var wgLastCheck = 0L
+    private var wgLastTx = 0L
+    private var wgLastRx = 0L
+    private var wgLastRestart = 0L
+    private var wgStrikes = 0
+
+    private fun checkWireGuard() {
+        val st = _state.value as? VpnState.On ?: return
+        if (st.tunnel == null || !Native.available()) return
+        val now = System.currentTimeMillis()
+        if (now - wgLastCheck < 30_000) return
+        val js = runCatching { org.json.JSONObject(Native.wgStatus()) }.getOrNull() ?: return
+        val hs = js.optLong("handshake") * 1000
+        val tx = js.optLong("tx")
+        val rx = js.optLong("rx")
+        val sinceStart = now - debugLastStart
+        val firstCheck = wgLastCheck == 0L || tx < wgLastTx // new engine: counters restarted
+        val sent = tx - wgLastTx
+        val got = rx - wgLastRx
+        wgLastCheck = now
+        wgLastTx = tx
+        wgLastRx = rx
+        val why = when {
+            hs == 0L && sinceStart > 45_000 -> "no answer from the server since the start"
+            // Only while something is being sent: after the phone slept, WireGuard renews by itself.
+            !firstCheck && hs > 0 && now - hs > 240_000 && sent > 0 -> "no handshake for ${(now - hs) / 60_000} min"
+            !firstCheck && sent > 20_000 && got == 0L -> "sent ${sent / 1024} KB in 30 s, nothing came back"
+            else -> {
+                wgStrikes = 0
+                return
+            }
+        }
+        // Twice in a row (a minute), so a short gap isn't mistaken for a dead connection.
+        if (++wgStrikes < 2 || now - wgLastRestart < 60_000) return
+        wgStrikes = 0
+        wgLastRestart = now
+        wgLastCheck = 0L
+        note("WireGuard: $why, reconnecting")
+        scope.launch { startLock.withLock { startVpn() } }
     }
 
     // ---- Network changes ----
