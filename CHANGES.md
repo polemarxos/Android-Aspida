@@ -1,5 +1,9 @@
 # Changes
 
+## 1.4.8
+- **Data saved:** new Home tile with about how much data ad blocking saved you (an estimate: about 30 KB per blocked ad). Data moved to its own wide tile below.
+- The notification now shows only "Data saved: about …".
+
 ## 1.4.7
 - Home: the "Connections blocked" tile is now called "Apps blocked" (connections stopped because you blocked an app in Apps).
 

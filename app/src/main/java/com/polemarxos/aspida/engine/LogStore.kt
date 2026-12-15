@@ -51,6 +51,18 @@ data class Totals(
     val sniBlocked: Long = 0, val quicBlocked: Long = 0, val up: Long = 0, val down: Long = 0,
 ) {
     val adsBlocked get() = dnsBlocked + sniBlocked
+
+    /**
+     * Data the blocked ads would have downloaded: an estimate, since a blocked ad is never
+     * downloaded. About 30 KB per ad (images, scripts and trackers together), and an app usually
+     * looks up a blocked server twice (IPv4 and IPv6), so 15 KB per blocked lookup.
+     */
+    val dataSaved get() = dnsBlocked * SAVED_PER_LOOKUP + sniBlocked * SAVED_PER_AD
+
+    companion object {
+        const val SAVED_PER_AD = 30L * 1024
+        const val SAVED_PER_LOOKUP = 15L * 1024
+    }
 }
 
 /** Keeps the newest log lines and counters, read from the engine. Parsing is plain org.json (unit tested). */

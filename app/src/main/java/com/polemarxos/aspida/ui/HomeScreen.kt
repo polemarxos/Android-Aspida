@@ -9,6 +9,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -163,14 +165,16 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatTile("Ads blocked", formatCount(totals.adsBlocked), Modifier.weight(1f)) { onTab(Tab.LOG) }
-            StatTile("Apps blocked", formatCount(totals.fwBlocked), Modifier.weight(1f)) { onTab(Tab.LOG) }
+        // Tiles in a row keep the same height when a label needs two lines.
+        Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatTile("Ads blocked", formatCount(totals.adsBlocked), Modifier.weight(1f).fillMaxHeight()) { onTab(Tab.LOG) }
+            StatTile("Data saved (about)", formatBytes(totals.dataSaved), Modifier.weight(1f).fillMaxHeight()) { onTab(Tab.ADS) }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatTile("DNS lookups", formatCount(totals.dns), Modifier.weight(1f)) { onTab(Tab.LOG) }
-            StatTile("Data", "↑ ${formatBytes(totals.up)}\n↓ ${formatBytes(totals.down)}", Modifier.weight(1f)) { onTab(Tab.APPS) }
+        Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatTile("Apps blocked", formatCount(totals.fwBlocked), Modifier.weight(1f).fillMaxHeight()) { onTab(Tab.LOG) }
+            StatTile("DNS lookups", formatCount(totals.dns), Modifier.weight(1f).fillMaxHeight()) { onTab(Tab.LOG) }
         }
+        StatTile("Data", "↑ ${formatBytes(totals.up)}\n↓ ${formatBytes(totals.down)}", Modifier.fillMaxWidth()) { onTab(Tab.APPS) }
 
         val since by StatsStore.since.collectAsState()
         if (since > 0) {

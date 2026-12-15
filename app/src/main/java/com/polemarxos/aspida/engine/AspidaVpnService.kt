@@ -599,7 +599,7 @@ class AspidaVpnService : VpnService() {
         val st = _state.value as? VpnState.On ?: return
         val t = LogStore.totals.value
         val title = if (st.tunnel != null) "Protected · WireGuard (${st.tunnel})" else "Protected"
-        val text = "${t.adsBlocked} ads · ${t.fwBlocked} connections blocked · ${formatBytes(t.up + t.down)}"
+        val text = "Data saved: about ${formatBytes(t.dataSaved)}"
         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification(title, text))
     }
 }

@@ -98,6 +98,7 @@ class CoreTests {
                 "apps":{"10123":{"allowed":3,"blocked":2,"up":100,"down":200,"last":5}}}""",
         )
         assertEquals(3L, t.adsBlocked)
+        assertEquals(2 * 15 * 1024L + 30 * 1024L, t.dataSaved) // 2 blocked lookups + 1 blocked HTTPS ad
         assertEquals(200L, apps[10123]!!.down)
         assertTrue(LogStore.parseEvents("garbage").isEmpty())
     }
