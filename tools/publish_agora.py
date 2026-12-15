@@ -124,7 +124,9 @@ def main():
         "mode": "Online",
         "description": "Firewall, ad blocker and WireGuard VPN in one app, without root. Block any app on Wi-Fi or mobile data, "
                        "block ads and trackers in apps and browsers (also HTTPS ad servers), and send all traffic through your own "
-                       "WireGuard server with a kill switch. A log shows every connection and what was blocked.",
+                       "WireGuard server with a kill switch. "
+                       "The App Auditor shows every app's permissions, the tracker libraries in its code and when it last used the camera, "
+                       "microphone or location. A log shows every connection and what was blocked.",
     }
     if entry is None:
         apps.append({
