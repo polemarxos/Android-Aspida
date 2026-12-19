@@ -111,9 +111,11 @@ fun HttpsFilterCard(enabled: Boolean) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Button(onClick = {
-                    ctx.getSystemService(android.content.ClipboardManager::class.java)
-                        .setPrimaryClip(android.content.ClipData.newPlainText("search", word))
                     HttpsFilter.openInstallScreen(ctx)
+                    runCatching {
+                        ctx.getSystemService(android.content.ClipboardManager::class.java)
+                            .setPrimaryClip(android.content.ClipData.newPlainText("search", word))
+                    }
                 }) { Text("Open Settings") }
             }
         } else if (st.installed) {

@@ -58,12 +58,6 @@ class MainActivity : ComponentActivity(), VpnHost {
         App.scope.launch { LogStore.poll() }
     }
 
-    override fun onResume() {
-        super.onResume()
-        // Back from Android's settings: if the screen closed at once, try the next one.
-        com.polemarxos.aspida.engine.HttpsFilter.onResumed(this)
-    }
-
     override fun onStop() {
         LogStore.uiVisible = false
         App.scope.launch { StatsStore.save(this@MainActivity, 60_000) }

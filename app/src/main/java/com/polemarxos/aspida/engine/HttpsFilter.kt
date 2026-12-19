@@ -190,58 +190,27 @@ object HttpsFilter {
         else -> "\"Encryption & credentials\" → \"Install a certificate\""
     }
 
-    // Screens that lead to "CA certificate", deepest first. Phones differ: some screens don't
-    // exist, and some open and close again at once. When Aspida is back within a moment, the
-    // next one is tried (see onResumed).
-    private fun installScreens(ctx: Context): List<Pair<String, Intent>> {
-        fun comp(cls: String) = Intent().setClassName("com.android.settings", "com.android.settings.$cls")
-        // Android lets apps open the certificate screen itself only on some phones. Where it
-        // can't (Xiaomi/HyperOS among them: the screen isn't open to apps), the security
-        // settings open and the card shows the way from there.
-        return listOf(
-            "install certificate" to comp("Settings\$InstallCertificateFromStorageActivity"),
-            "encryption & credentials" to Intent("android.settings.ENCRYPTION_AND_CREDENTIAL_SETTINGS"),
-            "encryption & credentials" to comp("Settings\$EncryptionAndCredentialActivity"),
-            "security" to Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS),
-            "settings" to Intent(android.provider.Settings.ACTION_SETTINGS),
-        )
-    }
-
-
-    private var pending: List<Pair<String, Intent>> = emptyList()
-    private var openedAt = 0L
-
-    /** The settings screen that last stayed open (for the debug log). */
+    /** The settings screen that last opened (for the debug log). */
     @Volatile var lastScreen: String? = null
         private set
 
+    /**
+     * Opens the security settings (the way to "CA certificate" is shown in the card). Android
+     * doesn't let apps open the certificate screen itself on every phone (not on Xiaomi), and
+     * the hidden shortcuts some phones have can open and close at once, so only these are used.
+     */
     fun openInstallScreen(ctx: Context) {
-        val pm = ctx.packageManager
-        pending = installScreens(ctx).filter { (_, i) ->
-            val ai = runCatching { i.resolveActivityInfo(pm, 0) }.getOrNull()
-            ai != null && (ai.exported || ai.packageName == ctx.packageName)
-        }.distinctBy { (_, i) -> i.resolveActivity(pm) }
-        openNext(ctx)
-    }
-
-    private fun openNext(ctx: Context) {
-        while (pending.isNotEmpty()) {
-            val (name, i) = pending.first()
-            pending = pending.drop(1)
-            if (runCatching { ctx.startActivity(Intent(i).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) {
+        val screens = listOf(
+            "security" to Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS),
+            "settings" to Intent(android.provider.Settings.ACTION_SETTINGS),
+        )
+        for ((name, i) in screens) {
+            if (runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) {
                 lastScreen = name
-                openedAt = android.os.SystemClock.elapsedRealtime()
                 return
             }
         }
-        openedAt = 0
-    }
-
-    /** Aspida's screen is back: if the settings screen closed at once, open the next one. */
-    fun onResumed(ctx: Context) {
-        if (openedAt == 0L) return
-        val quick = android.os.SystemClock.elapsedRealtime() - openedAt < 2000
-        if (quick && pending.isNotEmpty()) openNext(ctx) else { pending = emptyList(); openedAt = 0 }
+        lastScreen = "none opened"
     }
 
     // ---- browsers ----

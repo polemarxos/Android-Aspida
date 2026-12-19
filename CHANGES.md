@@ -1,7 +1,7 @@
 # Changes
 
 ## 1.5.4
-- **Open Settings** opens the certificate screen itself where the phone allows it; otherwise (Xiaomi/HyperOS) the security settings, with the exact way from there in the card. If the phone closes a screen right away, Aspida opens the next one.
+- **Open Settings** opens the security settings, and the card shows the exact way from there to "CA certificate" (in the phone's language). Tapping it also copies the search word for Settings.
 - **HTTPS filtering has its own switch now** (on). Turn it off if you don't want to install the certificate: the steps and the Home hint go away. Once the certificate is installed, filtering starts by itself.
 - Fixed: WebSockets (live chats, notifications on sites) in filtered pages could stop.
 - Firefox: a browser is set aside only when it refuses the certificate on several sites and accepted it on none; one site refusing (or an older refusal) no longer stops filtering for the whole browser. "Try again" button on the warning.
