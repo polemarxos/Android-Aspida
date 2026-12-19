@@ -158,7 +158,7 @@ fun SettingsScreen(onBack: () -> Unit) {
         }
 
         SectionCard("Updates") {
-            SwitchRow("Look for new versions", "When the app opens", Store.checkUpdates) { Store.checkUpdates = it }
+            SwitchRow("Look for new versions", "When the app opens, and twice a day with a notification", Store.checkUpdates) { Store.checkUpdates = it }
             TextButton(enabled = !checking, onClick = {
                 checking = true
                 checkResult = null

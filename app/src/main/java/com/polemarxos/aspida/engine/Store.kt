@@ -136,6 +136,20 @@ object Store {
         get() = bool("blockDoh", true)
         set(v) = setBool("blockDoh", v)
 
+    /** "Not now" on Home's hint about page filtering. */
+    var httpsHintHidden: Boolean
+        get() = bool("httpsHintHidden", false)
+        set(v) = setBool("httpsHintHidden", v)
+
+    /** The newest Aspida version a notification was shown for, and when updates were last checked. */
+    var updateNotified: String
+        get() = sp.getString("updateNotified", "") ?: ""
+        set(v) = p.edit().putString("updateNotified", v).apply()
+
+    var updateCheckedAt: Long
+        get() = sp.getLong("updateCheckedAt", 0)
+        set(v) = p.edit().putLong("updateCheckedAt", v).apply()
+
     /** The user saved the HTTPS filtering certificate to Downloads. */
     var httpsCertSaved: Boolean
         get() = bool("httpsCertSaved", false)

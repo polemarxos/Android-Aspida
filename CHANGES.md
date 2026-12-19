@@ -1,5 +1,10 @@
 # Changes
 
+## 1.5.1
+- **Open Settings** now goes straight to "Encryption & credentials" where the phone allows it; otherwise the word to search for (in the phone's language) is copied, ready to paste in Settings' search.
+- **Home** shows a hint to set up ad blocking inside web pages until it's done ("Not now" hides it).
+- **Update notifications:** while protection runs, Aspida checks twice a day and notifies you once about each new version (switch in Settings → Updates).
+
 ## 1.5.0
 - **Ads inside web pages (HTTPS filtering):** new in Ad block. Install Aspida's certificate once (two guided steps) and Aspida removes ads, empty ad boxes, cookie pop-ups and many video ads inside pages in Chrome, Chromium-based browsers and Firefox. It uses the full AdGuard and EasyList rules, not only the server names. Banks, payments and government sites are never touched, and you can add your own.
 - **Browsers can't get around ad blocking any more:** their own encrypted DNS (like Firefox's "DNS over HTTPS") is stopped, so every lookup is checked. New switch "Stop apps' own DNS" in Ad block (on).

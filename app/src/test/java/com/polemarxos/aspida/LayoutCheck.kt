@@ -110,6 +110,16 @@ class LayoutCheck {
         for (c in listOf("Ads", "Trackers", "Social widgets", "Annoyances")) click(c)
     }
 
+    @Test fun homeHint() {
+        com.polemarxos.aspida.engine.HttpsFilter.showDemo(
+            com.polemarxos.aspida.engine.HttpsFilter.State(
+                browsers = listOf(com.polemarxos.aspida.engine.HttpsFilter.Browser("com.android.chrome", "Chrome", 10100)),
+            ),
+        )
+        shot("home-hint", { HomeScreen({}, {}, {}) })
+        com.polemarxos.aspida.engine.HttpsFilter.demo = false
+    }
+
     @Test fun httpsSteps() = shot("https-steps", { Column { com.polemarxos.aspida.ui.HttpsFilterCard(true) } })
 
     @Test fun httpsOn() {

@@ -20,7 +20,7 @@ and WireGuard normally can't be used together. Aspida does all three in a single
 | **App Auditor** | Every app with its sensitive permissions, the tracker libraries found in its code (AdMob, Firebase Analytics, AppsFlyer, Facebook SDK, … over 80) and when it last used the camera, microphone or location. |
 | **Log** | Every connection and DNS lookup, per app, with what was blocked and why (can be turned off). Kept in memory only (the last few thousand lines, a few MB at most), never written to storage. |
 | **Statistics** | Ads blocked, data saved by ad blocking (an estimate), apps blocked, data per app. Kept across updates and restarts (one tiny file, saved at most every 15 minutes); reset in Settings. |
-| **Update button** | Top right of Home: checks for a new Aspida and updates the block lists in one tap. |
+| **Update button** | Top right of Home: checks for a new Aspida and updates the block lists in one tap. A notification also tells you about each new version. |
 | **Debug log** | Settings → About: one tap copies a short report (settings, network, WireGuard handshakes, DNS and connection times, why the VPN was rebuilt) to send when something is slow or broken. No keys and no visited sites. |
 
 Nothing is sent anywhere: all filtering happens on the phone. Protection starts by itself with the phone,

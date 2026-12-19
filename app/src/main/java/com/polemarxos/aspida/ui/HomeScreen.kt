@@ -43,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import com.polemarxos.aspida.engine.HttpsFilter
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -166,6 +168,12 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
         }
 
         // Tiles in a row keep the same height when a label needs two lines.
+        val https by HttpsFilter.state.collectAsState()
+        LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { HttpsFilter.refresh(ctx) } }
+        if (Store.adBlock && !(Store.httpsFilter && https.installed) && !Store.httpsHintHidden && https.browsers.isNotEmpty()) {
+            HttpsHint(onOpen = { onTab(Tab.ADS) }, onHide = { Store.httpsHintHidden = true })
+        }
+
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatTile("Ads blocked", formatCount(totals.adsBlocked), Modifier.weight(1f).fillMaxHeight()) { onTab(Tab.LOG) }
             StatTile("Data saved (about)", formatBytes(totals.dataSaved), Modifier.weight(1f).fillMaxHeight()) { onTab(Tab.ADS) }
@@ -256,5 +264,27 @@ fun BlockedRow(e: LogEntry) {
             )
         }
         Text(timeAgo(e.time), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Home: page filtering blocks many more ads in browsers, but needs a one-time setup. */
+@Composable
+private fun HttpsHint(onOpen: () -> Unit, onHide: () -> Unit) {
+    Card(
+        Modifier.fillMaxWidth().clickable(onClick = onOpen),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        shape = RoundedCornerShape(20.dp),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Block ads inside web pages too", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            Text(
+                "Empty ad boxes, cookie pop-ups and video ads in browsers need one more step: installing Aspida's certificate. It takes a minute.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+            Row {
+                TextButton(onClick = onOpen) { Text("Set it up") }
+                TextButton(onClick = onHide) { Text("Not now") }
+            }
+        }
     }
 }

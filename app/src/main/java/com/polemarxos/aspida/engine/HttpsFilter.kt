@@ -133,16 +133,37 @@ object HttpsFilter {
         }
     }
 
-    /** Android's screen for installing certificates (as close as the phone allows). */
-    fun openInstallScreen(ctx: Context) {
-        val tries = listOf(
-            Intent("android.settings.SECURITY_ADVANCED_SETTINGS"),
-            Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS),
-            Intent(android.provider.Settings.ACTION_SETTINGS),
+    /** The word to search for in Settings, in the phone's language. */
+    fun searchWord(): String = when (java.util.Locale.getDefault().language) {
+        "el" -> "πιστοποιητικό CA"
+        "de" -> "CA-Zertifikat"
+        "fr" -> "certificat CA"
+        "es" -> "certificado de CA"
+        "it" -> "certificato CA"
+        else -> "CA certificate"
+    }
+
+    /**
+     * Opens Android's "Encryption & credentials" screen, where "Install a certificate → CA
+     * certificate" is (phones name it differently, so several ways are tried), else Settings.
+     * Returns true if that screen itself opened.
+     */
+    fun openInstallScreen(ctx: Context): Boolean {
+        val pm = ctx.packageManager
+        val direct = listOf(
+            Intent("android.settings.ENCRYPTION_AND_CREDENTIAL_SETTINGS"),
+            Intent().setClassName("com.android.settings", "com.android.settings.Settings\$EncryptionAndCredentialActivity"),
+            Intent().setClassName("com.android.settings", "com.android.settings.Settings\$CredentialStorageActivity"),
+            Intent().setClassName("com.android.settings", "com.android.settings.security.CredentialStorage"),
         )
-        for (i in tries) {
-            if (runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+        for (i in direct) {
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (i.resolveActivity(pm) != null && runCatching { ctx.startActivity(i) }.isSuccess) return true
         }
+        for (i in listOf(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS), Intent(android.provider.Settings.ACTION_SETTINGS))) {
+            if (runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return false
+        }
+        return false
     }
 
     // ---- browsers ----

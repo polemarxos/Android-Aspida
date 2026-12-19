@@ -219,6 +219,7 @@ class AspidaVpnService : VpnService() {
                 LogStore.poll()
                 StatsStore.save(this@AspidaVpnService)
                 checkWireGuard()
+                com.polemarxos.aspida.update.UpdateNotifier.checkIfDue(this@AspidaVpnService)
                 val now = System.currentTimeMillis()
                 if (now - lastNotif >= 10_000) {
                     lastNotif = now
