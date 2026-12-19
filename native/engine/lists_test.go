@@ -3,7 +3,10 @@ package engine
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 )
 
 // TestRealLists checks the downloaded block lists (set ASPIDA_LISTS to a folder with them; the
@@ -90,5 +93,71 @@ func TestRealLists(t *testing.T) {
 		if b.Blocked(d) {
 			t.Errorf("must not be blocked: %s", d)
 		}
+	}
+}
+
+// TestRealPageRules loads the real lists for HTTPS filtering: size, speed and a few known cases.
+func TestRealPageRules(t *testing.T) {
+	dir := os.Getenv("ASPIDA_LISTS")
+	if dir == "" {
+		t.Skip("ASPIDA_LISTS not set")
+	}
+	var before runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	start := time.Now()
+	pf := NewPageFilter()
+	files, _ := filepath.Glob(filepath.Join(dir, "*.txt"))
+	for _, f := range files {
+		if strings.Contains(f, "adguard-dns") {
+			continue
+		}
+		pf.AddFile(f)
+	}
+	load := time.Since(start)
+	var after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	t.Logf("%d network rules (%d generic), %d hiding rules, loaded in %v, %.1f MB",
+		pf.Rules, len(pf.generic), pf.Hides, load, float64(after.HeapAlloc-before.HeapAlloc)/1e6)
+
+	urls := []struct {
+		url, page string
+		typ       int
+		third     bool
+		want      bool
+	}{
+		{"https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js", "news.com", tScript, true, true},
+		{"https://www.google-analytics.com/analytics.js", "news.com", tScript, true, true},
+		{"https://static.hotjar.com/c/hotjar-123.js?sv=6", "news.com", tScript, true, true},
+		{"https://browser.sentry-cdn.com/7.0.0/bundle.min.js", "news.com", tScript, true, true},
+		{"https://d2wy8f7a9ursnm.cloudfront.net/v7/bugsnag.min.js", "news.com", tScript, true, false}, // blocked by name (DNS)
+		{"https://adblock-tester.com/banners/ads/banner_ad.gif", "adblock-tester.com", tImage, false, true},
+		{"https://www.wikipedia.org/static/images/logo.png", "wikipedia.org", tImage, false, false},
+		{"https://cdn.jsdelivr.net/npm/jquery@3/dist/jquery.min.js", "news.com", tScript, true, false},
+		{"https://www.youtube.com/watch?v=abc", "youtube.com", tDocument, false, false},
+	}
+	for _, c := range urls {
+		q := &Request{URL: c.url, Host: hostOf(c.url), Type: c.typ, ThirdParty: c.third, PageHost: c.page}
+		if got := pf.Blocked(q); got != c.want {
+			t.Errorf("%s: got %v", c.url, got)
+		}
+	}
+	start = time.Now()
+	n := 0
+	for i := 0; i < 2000; i++ {
+		for _, c := range urls {
+			q := &Request{URL: c.url, Host: hostOf(c.url), Type: c.typ, ThirdParty: c.third, PageHost: c.page}
+			pf.Blocked(q)
+			n++
+		}
+	}
+	t.Logf("%.1f µs per request", float64(time.Since(start).Microseconds())/float64(n))
+	words := map[string]bool{"ad-banner": true, "adsbygoogle": true, "cookie-banner": true, "content": true}
+	start = time.Now()
+	css := pf.CSS("www.pornhub.com", words)
+	t.Logf("pornhub.com: %d hiding rules, %v", strings.Count(css, "\n"), time.Since(start))
+	if !strings.Contains(css, ".adsbygoogle") {
+		t.Errorf("generic rule missing")
 	}
 }

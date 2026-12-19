@@ -131,6 +131,8 @@ object Blocklists {
             .put("files", files)
             .put("block", JSONArray(Store.blockedDomains))
             .put("allow", JSONArray(Store.allowedDomains))
+            // The rules for inside pages only when HTTPS filtering is on (they take memory).
+            .put("pages", Store.httpsFilter)
         _total.value = Native.loadBlocklist(js.toString()).coerceAtLeast(0)
         // Counts for the lists that come with the app.
         for (l in all) if (l.asset != null && Store.listInfo(l.id).second == 0 && file(ctx, l.id).exists()) {

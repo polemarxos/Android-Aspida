@@ -15,6 +15,8 @@ const (
 	ActQUIC     = 3 // QUIC blocked so the app falls back to TLS over TCP
 	ActSNI      = 4 // HTTPS server name on a block list
 	ActNoTunnel = 5 // dropped: not routable through the WireGuard tunnel
+	ActPage     = 6 // HTTPS filtering: an ad inside a page (address rule)
+	ActDoH      = 7 // an app's own encrypted DNS, stopped so lookups go through Aspida
 )
 
 // Event is one line of the connection log.
@@ -28,6 +30,7 @@ type Event struct {
 	Port  int    `json:"p,omitempty"`
 	Act   int    `json:"x"`
 	QType int    `json:"q,omitempty"`
+	Path  string `json:"pa,omitempty"` // page requests: the address path
 }
 
 type appStats struct {
@@ -45,6 +48,7 @@ type totals struct {
 	FwBlocked  int64 `json:"fwBlocked"`
 	SNIBlocked int64 `json:"sniBlocked"`
 	QUIC       int64 `json:"quicBlocked"`
+	Page       int64 `json:"pageBlocked"`
 	Up         int64 `json:"up"`
 	Down       int64 `json:"down"`
 }
@@ -96,6 +100,7 @@ func safeHost(h string) string {
 
 func (l *eventLog) add(e Event) {
 	e.Host = safeHost(e.Host)
+	e.Path = safePath(e.Path)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	e.Time = time.Now().UnixMilli()
@@ -122,6 +127,8 @@ func (l *eventLog) add(e Event) {
 		l.totals.SNIBlocked++
 	case ActQUIC:
 		l.totals.QUIC++
+	case ActPage:
+		l.totals.Page++
 	}
 	if e.Kind == "dns" {
 		l.totals.DNS++
@@ -210,6 +217,7 @@ func (l *eventLog) restore(js string) error {
 	t.FwBlocked += in.Totals.FwBlocked
 	t.SNIBlocked += in.Totals.SNIBlocked
 	t.QUIC += in.Totals.QUIC
+	t.Page += in.Totals.Page
 	t.Up += in.Totals.Up
 	t.Down += in.Totals.Down
 	for k, v := range in.Apps {
@@ -231,5 +239,16 @@ func (l *eventLog) restore(js string) error {
 
 func itoa(i int) string {
 	b, _ := json.Marshal(i)
+	return string(b)
+}
+
+// safePath keeps the printable ASCII of an address path.
+func safePath(p string) string {
+	b := []byte(p)
+	for i, c := range b {
+		if c < 0x20 || c > 0x7e || c == '"' || c == '\\' {
+			b[i] = '?'
+		}
+	}
 	return string(b)
 }

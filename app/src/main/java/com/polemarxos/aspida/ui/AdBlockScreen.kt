@@ -131,6 +131,8 @@ fun AdBlockScreen() {
             }
         }
 
+        HttpsFilterCard(enabled = adBlock)
+
         for (c in ListCategory.entries) CategoryCard(c, enabled = adBlock, onChanged = { listsChanged() })
 
         SectionCard("Lists") {
@@ -151,6 +153,11 @@ fun AdBlockScreen() {
                 "Also blocks ads in encrypted connections (HTTPS and QUIC)",
                 Store.sniBlock, enabled = adBlock,
             ) { Store.sniBlock = it; Control.applyOptions() }
+            SwitchRow(
+                "Stop apps' own DNS",
+                "Browsers and apps can look up sites past Aspida. This stops it, so every lookup is checked (recommended).",
+                Store.blockDoh,
+            ) { Store.blockDoh = it; Control.applyOptions() }
             SwitchRow(
                 "Block QUIC",
                 "Not needed: ads over QUIC are blocked too. Turn on only if a site shows ads.",

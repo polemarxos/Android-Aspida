@@ -695,6 +695,20 @@ func TestWireGuardMode(t *testing.T) {
 	if strings.Contains(Diagnostics(), `"tcp_resized": 0`) {
 		t.Fatalf("MSS not clamped: %s", Diagnostics())
 	}
+	// HTTPS filtering for a browser that uses the tunnel: Aspida's own connection to the site
+	// goes through the tunnel too.
+	site := newTestSite(t, "site.test")
+	hl, err := snet.ListenTCP(&net.TCPAddr{Port: 443})
+	if err != nil {
+		t.Fatal(err)
+	}
+	site.serve(t, hl)
+	aspidaCA := setupHTTPSFilter(t, site, 10200, `,"tunAddrs":["10.66.0.2/32"]`)
+	checkFiltering(t, browser(ph, netip.MustParseAddrPort("10.66.0.1:443"), "site.test", aspidaCA), "https://site.test")
+	if !strings.Contains(Diagnostics(), `"https_filtered_connections": `) || strings.Contains(Diagnostics(), `"https_filtered_connections": 0`) {
+		t.Fatalf("not counted: %s", Diagnostics())
+	}
+
 	if strings.Contains(Diagnostics(), `"handshakes_ok": 0`) {
 		t.Fatalf("handshake not counted: %s", Diagnostics())
 	}

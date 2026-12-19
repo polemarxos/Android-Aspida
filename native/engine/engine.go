@@ -34,6 +34,13 @@ type Options struct {
 	DNS       []string `json:"dns"`
 	// Log records each connection and DNS lookup; when off only the counters are kept.
 	Log bool `json:"log"`
+	// HTTPS filtering for the browsers listed (app ids).
+	HTTPS    bool  `json:"https"`
+	Browsers []int `json:"browsers"`
+	// BlockDoH stops apps from using their own encrypted DNS, so every lookup is filtered.
+	BlockDoH bool `json:"blockDoh"`
+	// The phone's addresses in the WireGuard tunnel (for Aspida's own connections through it).
+	TunAddrs []string `json:"tunAddrs"`
 }
 
 // Route modes: which apps go through the WireGuard tunnel.
@@ -122,6 +129,8 @@ type flow struct {
 	fwLogged bool
 	closing  atomic.Bool
 	tunnel   bool // sent through WireGuard (else straight to the network)
+	filter   bool // HTTPS filtering: ends in Aspida, which opens its own connection
+	logged   bool // the connection is in the log (TCP to 443 is logged once its server name is known)
 
 	// The TLS ClientHello is collected over up to a few segments: modern browsers send one
 	// larger than a packet, and the server name may be in the second part.
@@ -192,6 +201,7 @@ type Engine struct {
 	names     map[netip.Addr]string
 	natMu     sync.Mutex
 	nat       map[natKey]natEntry
+	tnet      atomic.Pointer[tunnelNet] // Aspida's own connections through the tunnel
 }
 
 // Start runs the engine on a VPN interface. wgConfig is a WireGuard UAPI configuration;
@@ -260,6 +270,9 @@ func (e *Engine) stop() {
 	if e.wg != nil {
 		e.wg.Close()
 	}
+	if tn := e.tnet.Load(); tn != nil {
+		tn.close()
+	}
 }
 
 // send passes a packet on: through the tunnel if wanted and there is one, else straight out.
@@ -308,6 +321,7 @@ func LoadBlocklist(js string) (int, error) {
 		Files []string `json:"files"`
 		Block []string `json:"block"`
 		Allow []string `json:"allow"`
+		Pages bool     `json:"pages"` // also the rules inside pages (for HTTPS filtering)
 	}
 	if err := json.Unmarshal([]byte(js), &in); err != nil {
 		return 0, err
@@ -315,6 +329,15 @@ func LoadBlocklist(js string) (int, error) {
 	b := NewBlocklist()
 	for _, f := range in.Files {
 		_ = b.AddFile(f)
+	}
+	if in.Pages {
+		pf := NewPageFilter()
+		for _, f := range in.Files {
+			_ = pf.AddFile(f)
+		}
+		pageFilter.Store(pf)
+	} else {
+		pageFilter.Store(nil)
 	}
 	for _, d := range in.Block {
 		b.BlockDomain(d)
@@ -527,12 +550,27 @@ func (e *Engine) outbound(pkt []byte) {
 		if sni != "" {
 			e.rememberName(p.dst, sni)
 			o := opts.Load()
+			act := ActAllowed
 			if o.AdBlock && o.SNI && blocklist.Load().Blocked(sni) {
-				f.blocked = ActSNI
-				Log.add(Event{UID: f.uid, Kind: "tcp", Host: sni, Addr: p.dst.String(), Port: int(p.dport), Act: ActSNI})
+				act = ActSNI
+			} else if o.BlockDoH && isDoHServer(sni) {
+				act = ActDoH
+			}
+			if act != ActAllowed {
+				f.blocked = act
+				f.logged = true
+				Log.add(Event{UID: f.uid, Kind: "tcp", Host: sni, Addr: p.dst.String(), Port: int(p.dport), Act: act})
 				e.refuse(&p, f)
 				return
 			}
+		}
+		if done && !f.logged {
+			f.logged = true
+			host := sni
+			if host == "" {
+				host = e.nameOf(p.dst)
+			}
+			Log.add(Event{UID: f.uid, Kind: "tcp", Host: host, Addr: p.dst.String(), Port: int(p.dport), Act: ActAllowed})
 		}
 	}
 	if p.proto == protoUDP && p.dport == 443 && !f.sniDone {
@@ -578,7 +616,9 @@ func (e *Engine) outbound(pkt []byte) {
 		f.closing.Store(true)
 	}
 	Log.bytes(f.uid, len(pkt), 0)
-	e.send(f.tunnel, pkt)
+	// Filtered HTTPS ends in Aspida's own network stack, which then connects (directly or
+	// through the tunnel) itself.
+	e.send(f.tunnel && !f.filter, pkt)
 }
 
 // refuse drops a packet; TCP gets a reset so the app stops at once. For a connection that had
@@ -604,18 +644,30 @@ func (e *Engine) refuse(p *packet, f *flow) {
 func (e *Engine) newFlow(p *packet, key flowKey) *flow {
 	f := &flow{uid: lookupUID(p)}
 	f.tunnel = e.wg != nil && viaTunnel(f.uid)
+	o := opts.Load()
 	act := ActAllowed
 	switch {
 	case fwBlocked(f.uid):
 		act = ActFirewall
 		f.fwLogged = true
-	case p.proto == protoUDP && p.dport == 443 && opts.Load().BlockQUIC:
+	case p.proto == protoUDP && p.dport == 443 && (o.BlockQUIC || filtersHTTPS(f.uid)):
+		// Filtered browsers use HTTPS over TCP, which Aspida can filter.
 		act = ActQUIC
 		f.blocked = ActQUIC
+	case o.BlockDoH && p.dport == 853 && (p.proto == protoTCP || p.proto == protoUDP):
+		// DNS over TLS / QUIC to some other server: refused, so the app uses the normal DNS.
+		act = ActDoH
+		f.blocked = ActDoH
+	case p.proto == protoTCP && p.dport == filterPort && p.tcpFlags&tcpSYN != 0 && filtersHTTPS(f.uid):
+		f.filter = true
 	}
 	e.flowsMu.Lock()
 	e.flows[key] = f
 	e.flowsMu.Unlock()
+	if p.proto == protoTCP && p.dport == 443 && act == ActAllowed {
+		return f // logged once its server name is known
+	}
+	f.logged = true
 	Log.add(Event{UID: f.uid, Kind: kindOf(p.proto), Host: e.nameOf(p.dst), Addr: p.dst.String(), Port: int(p.dport), Act: act})
 	return f
 }
@@ -639,10 +691,19 @@ func (e *Engine) dnsQuery(p *packet, pkt []byte) {
 		e.writeTun(buildUDP(p.dstAP(), p.srcAP(), noAnswerResponse(p.payload, q)))
 		return
 	}
+	if (q.qtype == dnsTypeHTTPS || q.qtype == dnsTypeSVCB) && filtersHTTPS(uid) {
+		// No HTTPS records for filtered browsers: they carry the keys for encrypted server
+		// names (ECH) and QUIC hints, which would get around the filter.
+		e.writeTun(buildUDP(p.dstAP(), p.srcAP(), noAnswerResponse(p.payload, q)))
+		return
+	}
 	act := ActAllowed
+	o := opts.Load()
 	if uid%100000 >= 10000 && fwBlocked(uid) {
 		act = ActFirewall
-	} else if opts.Load().AdBlock && blocklist.Load().Blocked(q.name) {
+	} else if o.BlockDoH && isDoHServer(q.name) {
+		act = ActDoH
+	} else if o.AdBlock && blocklist.Load().Blocked(q.name) {
 		act = ActAd
 	}
 	Log.add(Event{UID: uid, Kind: "dns", Host: q.name, Act: act, QType: int(q.qtype)})

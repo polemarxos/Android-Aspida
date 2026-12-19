@@ -39,6 +39,12 @@ object Native {
     @JvmStatic external fun restoreStats(json: String): Boolean
     @JvmStatic external fun wgStatus(): String
     @JvmStatic external fun isBlocked(name: String): Boolean
+    /** A new certificate authority for HTTPS filtering: {"cert":PEM,"key":PEM}, or "". */
+    @JvmStatic external fun newCA(): String
+    /** HTTPS filtering setup: {"cert","key","roots":[PEM…],"exclude":[…]}; "{}" switches it off. Returns an error or "". */
+    @JvmStatic external fun setHTTPS(json: String): String
+    /** {"untrusted":[app ids],"ready":bool,"pageRules":bool} */
+    @JvmStatic external fun httpsStatus(): String
     /** Timings and counters for the debug log (JSON). */
     @JvmStatic external fun diagnostics(): String
 

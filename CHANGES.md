@@ -1,5 +1,10 @@
 # Changes
 
+## 1.5.0
+- **Ads inside web pages (HTTPS filtering):** new in Ad block. Install Aspida's certificate once (two guided steps) and Aspida removes ads, empty ad boxes, cookie pop-ups and many video ads inside pages in Chrome, Chromium-based browsers and Firefox. It uses the full AdGuard and EasyList rules, not only the server names. Banks, payments and government sites are never touched, and you can add your own.
+- **Browsers can't get around ad blocking any more:** their own encrypted DNS (like Firefox's "DNS over HTTPS") is stopped, so every lookup is checked. New switch "Stop apps' own DNS" in Ad block (on).
+- Log: an HTTPS connection now shows once, with its server name (it showed twice before), and ads removed inside pages show their address.
+
 ## 1.4.8
 - **Data saved:** new Home tile with about how much data ad blocking saved you (an estimate: about 30 KB per blocked ad). Data moved to its own wide tile below.
 - The notification now shows only "Data saved: about …".

@@ -110,6 +110,24 @@ class LayoutCheck {
         for (c in listOf("Ads", "Trackers", "Social widgets", "Annoyances")) click(c)
     }
 
+    @Test fun httpsSteps() = shot("https-steps", { Column { com.polemarxos.aspida.ui.HttpsFilterCard(true) } })
+
+    @Test fun httpsOn() {
+        Store.httpsFilter = true
+        com.polemarxos.aspida.engine.HttpsFilter.showDemo(
+            com.polemarxos.aspida.engine.HttpsFilter.State(
+                certSaved = true, installed = true,
+                browsers = listOf(
+                    com.polemarxos.aspida.engine.HttpsFilter.Browser("com.android.chrome", "Chrome", 10100),
+                    com.polemarxos.aspida.engine.HttpsFilter.Browser("org.mozilla.firefox", "Firefox", 10101),
+                ),
+                untrusted = listOf("Firefox"),
+            ),
+        )
+        shot("https-on", { Column { com.polemarxos.aspida.ui.HttpsFilterCard(true) } })
+        com.polemarxos.aspida.engine.HttpsFilter.demo = false
+    }
+
     @Test fun vpnAlways() = shot("vpn-always", { VpnScreen(host) })
 
     @Test fun vpnAuto() {

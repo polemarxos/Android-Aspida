@@ -16,6 +16,7 @@ data class LogEntry(
     val port: Int,
     val act: Int,
     val qtype: Int,
+    val path: String = "",
 ) {
     /** Really blocked. QUIC isn't: the app just uses normal HTTPS instead. */
     val blocked get() = act != ACT_ALLOWED && act != ACT_QUIC
@@ -27,6 +28,8 @@ data class LogEntry(
         const val ACT_AD = 2
         const val ACT_QUIC = 3
         const val ACT_SNI = 4
+        const val ACT_PAGE = 6
+        const val ACT_DOH = 7
 
         fun reason(act: Int) = when (act) {
             ACT_ALLOWED -> "Allowed"
@@ -34,6 +37,8 @@ data class LogEntry(
             ACT_AD -> "Ad / tracker"
             ACT_QUIC -> "QUIC → HTTPS"
             ACT_SNI -> "HTTPS ad server"
+            ACT_PAGE -> "Ad inside a page"
+            ACT_DOH -> "App's own DNS stopped"
             else -> "Blocked"
         }
 
@@ -49,15 +54,16 @@ data class AppStats(val allowed: Long, val blocked: Long, val up: Long, val down
 data class Totals(
     val dns: Long = 0, val dnsBlocked: Long = 0, val conns: Long = 0, val fwBlocked: Long = 0,
     val sniBlocked: Long = 0, val quicBlocked: Long = 0, val up: Long = 0, val down: Long = 0,
+    val pageBlocked: Long = 0,
 ) {
-    val adsBlocked get() = dnsBlocked + sniBlocked
+    val adsBlocked get() = dnsBlocked + sniBlocked + pageBlocked
 
     /**
      * Data the blocked ads would have downloaded: an estimate, since a blocked ad is never
      * downloaded. About 30 KB per ad (images, scripts and trackers together), and an app usually
      * looks up a blocked server twice (IPv4 and IPv6), so 15 KB per blocked lookup.
      */
-    val dataSaved get() = dnsBlocked * SAVED_PER_LOOKUP + sniBlocked * SAVED_PER_AD
+    val dataSaved get() = dnsBlocked * SAVED_PER_LOOKUP + (sniBlocked + pageBlocked) * SAVED_PER_AD
 
     companion object {
         const val SAVED_PER_AD = 30L * 1024
@@ -117,6 +123,7 @@ object LogStore {
             LogEntry(
                 seq = o.optLong("s"), time = o.optLong("t"), uid = o.optInt("u", -1), kind = o.optString("k"),
                 host = o.optString("h"), addr = o.optString("a"), port = o.optInt("p"), act = o.optInt("x"), qtype = o.optInt("q"),
+                path = o.optString("pa"),
             )
         }
     }
@@ -127,6 +134,7 @@ object LogStore {
         val totals = Totals(
             t.optLong("dns"), t.optLong("dnsBlocked"), t.optLong("conns"), t.optLong("fwBlocked"),
             t.optLong("sniBlocked"), t.optLong("quicBlocked"), t.optLong("up"), t.optLong("down"),
+            t.optLong("pageBlocked"),
         )
         val apps = HashMap<Int, AppStats>()
         o.optJSONObject("apps")?.let { a ->

@@ -11,6 +11,7 @@ const (
 	dnsTypeA     = 1
 	dnsTypeCNAME = 5
 	dnsTypeAAAA  = 28
+	dnsTypeSVCB  = 64
 	dnsTypeHTTPS = 65
 )
 

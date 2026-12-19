@@ -114,6 +114,23 @@ func addrPort(a tcpip.Address, port uint16) netip.AddrPort {
 func (d *directSink) handleTCP(r *tcp.ForwarderRequest) {
 	id := r.ID()
 	dst := addrPort(id.LocalAddress, id.LocalPort)
+	src := addrPort(id.RemoteAddress, id.RemotePort)
+	d.e.flowsMu.Lock()
+	f := d.e.flows[flowKey{protoTCP, src, dst}]
+	d.e.flowsMu.Unlock()
+	if f != nil && f.filter {
+		// HTTPS filtering: the connection ends here; Aspida opens its own.
+		var wq waiter.Queue
+		ep, terr := r.CreateEndpoint(&wq)
+		if terr != nil {
+			r.Complete(true)
+			return
+		}
+		r.Complete(false)
+		ep.SocketOptions().SetKeepAlive(true)
+		go d.e.safely(func() { d.e.handleHTTPS(gonet.NewTCPConn(&wq, ep), dst, f.uid, f.tunnel) })
+		return
+	}
 	start := time.Now()
 	out, err := net.DialTimeout("tcp", dst.String(), 15*time.Second)
 	ms := time.Since(start).Milliseconds()

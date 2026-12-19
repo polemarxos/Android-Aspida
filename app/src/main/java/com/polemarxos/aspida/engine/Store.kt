@@ -126,6 +126,26 @@ object Store {
         get() = bool("blockQuic", false)
         set(v) = setBool("blockQuic", v)
 
+    /** HTTPS filtering in browsers (needs Aspida's certificate installed). */
+    var httpsFilter: Boolean
+        get() = bool("httpsFilter", false)
+        set(v) = setBool("httpsFilter", v)
+
+    /** Stop apps from using their own encrypted DNS, so every lookup is filtered. */
+    var blockDoh: Boolean
+        get() = bool("blockDoh", true)
+        set(v) = setBool("blockDoh", v)
+
+    /** The user saved the HTTPS filtering certificate to Downloads. */
+    var httpsCertSaved: Boolean
+        get() = bool("httpsCertSaved", false)
+        set(v) = setBool("httpsCertSaved", v)
+
+    /** Sites never filtered by HTTPS filtering (besides the built-in banks and payments). */
+    var httpsExcluded: List<String>
+        get() = lines("httpsExcluded")
+        set(v) = setLines("httpsExcluded", v)
+
     var dnsChoice: DnsChoice
         get() = runCatching { DnsChoice.valueOf(sp.getString("dns", "") ?: "") }.getOrDefault(DnsChoice.TUNNEL)
         set(v) {

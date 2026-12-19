@@ -185,3 +185,24 @@ Java_com_polemarxos_aspida_engine_Native_diagnostics(JNIEnv *env, jclass c) {
     (void)c;
     return take_string(env, aspidaDiagnostics());
 }
+
+JNIEXPORT jstring JNICALL
+Java_com_polemarxos_aspida_engine_Native_newCA(JNIEnv *env, jclass c) {
+    (void)c;
+    return take_string(env, aspidaNewCA());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_polemarxos_aspida_engine_Native_setHTTPS(JNIEnv *env, jclass c, jstring js) {
+    (void)c;
+    const char *s = UTF(js);
+    char *r = aspidaSetHTTPS((char *)(s ? s : "{}"));
+    UNUTF(js, s);
+    return take_string(env, r);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_polemarxos_aspida_engine_Native_httpsStatus(JNIEnv *env, jclass c) {
+    (void)c;
+    return take_string(env, aspidaHTTPSStatus());
+}

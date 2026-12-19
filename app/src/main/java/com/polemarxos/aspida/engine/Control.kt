@@ -19,6 +19,10 @@ object Control {
             .put("pathMtu", Tunnel.pathMtu)
             .put("netIpv6", Tunnel.networkIpv6)
             .put("dns", JSONArray(Store.upstreamDns(tunnel)))
+            .put("blockDoh", Store.blockDoh)
+            .put("https", Store.httpsFilter && HttpsFilter.ready)
+            .put("browsers", JSONArray(HttpsFilter.browserIds))
+            .put("tunAddrs", JSONArray(tunnel?.addresses ?: emptyList<String>()))
         Native.setOptions(o.toString())
     }
 

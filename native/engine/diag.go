@@ -61,6 +61,7 @@ type diagStats struct {
 	v6Refused, unreachableSent, resetsSent atomic.Int64
 	wgHandshakes, wgRetries                atomic.Int64
 	mssClamped, wgSplitSends               atomic.Int64
+	httpsFiltered                          atomic.Int64
 
 	errMu  sync.Mutex
 	errors []string // the last problems, newest last
@@ -157,16 +158,18 @@ func Diagnostics() string {
 	mu.Unlock()
 	d := diag
 	r := map[string]any{
-		"engine_running": e != nil,
-		"counting_since": d.started.Format("15:04:05"),
-		"packets":        map[string]int64{"from_apps": d.pktsFromApps.Load(), "to_apps": d.pktsToApps.Load(), "tun_write_errors": d.tunWriteErrors.Load()},
-		"dns":            map[string]any{"forwarded": d.dnsForwarded.Load(), "answered": d.dnsAnswered.Load(), "no_answer_5s": d.dnsLost.Load(), "ipv6_lookups_skipped": d.aaaaSkipped.Load(), "answer_time": d.dnsTime.report(), "upstream": upstreamDNS().String()},
-		"direct_tcp":     map[string]any{"dials": d.tcpDials.Load(), "failed": d.tcpDialFailed.Load(), "connect_time": d.tcpDialTime.report()},
-		"direct_udp":     map[string]int64{"dial_failed": d.udpDialFailed.Load()},
-		"quic":           map[string]any{"checked": d.quicChecked.Load(), "name_found": d.quicNamed.Load(), "no_name": d.quicNoName.Load(), "blocked": d.quicBlocked.Load(), "hold_time": d.quicHold.report()},
-		"refused":        map[string]int64{"ipv6_no_route": d.v6Refused.Load(), "udp_unreachable": d.unreachableSent.Load(), "tcp_reset": d.resetsSent.Load()},
-		"options":        opts.Load(),
-		"tunnel":         json.RawMessage(WGStatus()),
+		"engine_running":             e != nil,
+		"counting_since":             d.started.Format("15:04:05"),
+		"packets":                    map[string]int64{"from_apps": d.pktsFromApps.Load(), "to_apps": d.pktsToApps.Load(), "tun_write_errors": d.tunWriteErrors.Load()},
+		"dns":                        map[string]any{"forwarded": d.dnsForwarded.Load(), "answered": d.dnsAnswered.Load(), "no_answer_5s": d.dnsLost.Load(), "ipv6_lookups_skipped": d.aaaaSkipped.Load(), "answer_time": d.dnsTime.report(), "upstream": upstreamDNS().String()},
+		"direct_tcp":                 map[string]any{"dials": d.tcpDials.Load(), "failed": d.tcpDialFailed.Load(), "connect_time": d.tcpDialTime.report()},
+		"direct_udp":                 map[string]int64{"dial_failed": d.udpDialFailed.Load()},
+		"quic":                       map[string]any{"checked": d.quicChecked.Load(), "name_found": d.quicNamed.Load(), "no_name": d.quicNoName.Load(), "blocked": d.quicBlocked.Load(), "hold_time": d.quicHold.report()},
+		"https_filtered_connections": d.httpsFiltered.Load(),
+		"https_status":               json.RawMessage(HTTPSStatus()),
+		"refused":                    map[string]int64{"ipv6_no_route": d.v6Refused.Load(), "udp_unreachable": d.unreachableSent.Load(), "tcp_reset": d.resetsSent.Load()},
+		"options":                    opts.Load(),
+		"tunnel":                     json.RawMessage(WGStatus()),
 	}
 	if v, ok := lastPanic.Load().(string); ok && v != "" {
 		r["last_crash"] = v

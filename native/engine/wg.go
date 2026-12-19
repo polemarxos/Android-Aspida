@@ -146,6 +146,9 @@ func (t wgTun) Write(bufs [][]byte, offset int) (int, error) {
 	for _, b := range bufs {
 		if len(b) > offset {
 			clampMSS(b[offset:], tunnelInnerLimit(t.s.mtu))
+			if tn := t.s.e.tnet.Load(); tn != nil && tn.deliver(b[offset:]) {
+				continue // an answer for one of Aspida's own connections
+			}
 			t.s.e.toTun(b[offset:])
 		}
 	}

@@ -146,6 +146,7 @@ fun LogScreen(uidFilter: MutableState<Int?>) {
                     Text("App: ${Apps.name(e.uid)}")
                     Text("Result: ${LogEntry.reason(e.act)}")
                     if (e.isDns) Text("DNS lookup ${LogEntry.qtypeName(e.qtype)}")
+                    else if (e.kind == "page") Text("Inside a page: https://${e.host}${e.path}")
                     else Text("${e.kind.uppercase()} to ${e.addr} port ${e.port}")
                     Text("Time: ${clock(e.time)}")
                     if (name.isNotEmpty()) Text(if (listTotal > 0 && com.polemarxos.aspida.engine.Native.available() && com.polemarxos.aspida.engine.Native.isBlocked(name)) "This name is on the block list." else "This name is not blocked.")
@@ -197,7 +198,11 @@ private fun LogRow(e: LogEntry, onClick: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (e.blocked) Danger else MaterialTheme.colorScheme.onSurface,
             )
-            val what = if (e.isDns) "DNS ${LogEntry.qtypeName(e.qtype)}" else "${e.kind.uppercase()} ${e.port}"
+            val what = when {
+                e.isDns -> "DNS ${LogEntry.qtypeName(e.qtype)}"
+                e.kind == "page" -> e.path.ifEmpty { "/" }
+                else -> "${e.kind.uppercase()} ${e.port}"
+            }
             Text(
                 "${Apps.name(e.uid)} · $what" + if (e.act != LogEntry.ACT_ALLOWED) " · ${LogEntry.reason(e.act)}" else "",
                 maxLines = 1, overflow = TextOverflow.Ellipsis,

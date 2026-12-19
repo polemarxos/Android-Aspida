@@ -128,7 +128,7 @@ class AspidaVpnService : VpnService() {
             // Aspida's own connections (WireGuard, list downloads) go out on exactly this network,
             // so right after a switch WireGuard doesn't send its first packets on the old one.
             bindToNetwork(followed)
-            Control.applyOptions()
+            withContext(Dispatchers.IO) { HttpsFilter.apply(this@AspidaVpnService) } // also sets the options
             Control.applyRules()
             Control.applyRoutes()
             if (Blocklists.total.value == 0) Blocklists.apply(this)

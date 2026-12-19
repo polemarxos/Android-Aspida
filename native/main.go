@@ -115,3 +115,23 @@ func aspidaIsBlocked(name *C.char) C.int {
 
 //export aspidaDiagnostics
 func aspidaDiagnostics() *C.char { return cstr(engine.Diagnostics()) }
+
+//export aspidaNewCA
+func aspidaNewCA() *C.char {
+	s, err := engine.NewCA()
+	if err != nil {
+		return cstr("")
+	}
+	return cstr(s)
+}
+
+//export aspidaSetHTTPS
+func aspidaSetHTTPS(js *C.char) *C.char {
+	if err := engine.SetHTTPS(C.GoString(js)); err != nil {
+		return cstr(err.Error())
+	}
+	return cstr("")
+}
+
+//export aspidaHTTPSStatus
+func aspidaHTTPSStatus() *C.char { return cstr(engine.HTTPSStatus()) }
