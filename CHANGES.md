@@ -6,6 +6,7 @@
 - Fixed: WebSockets (live chats, notifications on sites) in filtered pages could stop.
 - Firefox: a browser is set aside only when it refuses the certificate on several sites and accepted it on none; one site refusing (or an older refusal) no longer stops filtering for the whole browser. "Try again" button on the warning. Firefox is also told not to switch on its own DNS when "Stop apps' own DNS" is on.
 - Now on by default (unless you turned them off yourself): AdGuard Tracking Protection (blocks error trackers like Sentry and Bugsnag) and AdGuard Cookie Notices (cookie pop-ups).
+- Fixed: some sites (like pornhub) lost their whole look (no styles or pictures), because a rule meant only for pop-up windows was used as a rule for every file.
 - Debug log: shows step by step what happens to filtered browser connections, with the last 40 one by one.
 
 ## 1.5.3

@@ -309,6 +309,7 @@ func (pf *PageFilter) addNetwork(line string) {
 	}
 	r := &netRule{}
 	var site string
+	popup := false
 	if options != "" {
 		for _, o := range strings.Split(options, ",") {
 			o = strings.TrimSpace(o)
@@ -358,9 +359,7 @@ func (pf *PageFilter) addNetwork(line string) {
 			case "all":
 				r.types = tAllTypes
 			case "popup":
-				if r.types == 0 && len(strings.Split(options, ",")) == 1 {
-					return // pop-up windows: not something a request filter can see
-				}
+				popup = true
 			case "redirect", "redirect-rule", "rewrite", "empty", "mp4", "inline-script", "inline-font":
 				// Blocked either way.
 			case "elemhide", "ehide", "generichide", "ghide", "specifichide", "shide", "content", "jsinject", "extension", "urlblock", "genericblock", "stealth", "network":
@@ -376,6 +375,12 @@ func (pf *PageFilter) addNetwork(line string) {
 				return
 			}
 		}
+	}
+	if popup && r.types == 0 {
+		// Only for pop-up windows: not something a request filter can see. (Read as a rule
+		// for every request, "|http*://*?$popup,third-party,domain=…" blocked a whole site's
+		// style sheets and scripts.)
+		return
 	}
 	// Exceptions that switch features off for a whole site.
 	if exception {

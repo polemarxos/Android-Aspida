@@ -23,6 +23,7 @@ func TestPageFilterNetwork(t *testing.T) {
 ||vid.com/preroll$media,important
 @@||vid.com^$media
 ||popup.com^$popup
+|http*://*?$popup,third-party,domain=tube.com
 example.org/track$removeparam=x
 ||whole.com^$document
 @@||safe.com^$document
@@ -35,6 +36,7 @@ example.org/track$removeparam=x
 		want      bool
 	}{
 		{"https://ads.example.com/x.js", "news.com", tScript, true, true},
+		{"https://cdn.tubecdn.com/site.css?v=1", "tube.com", tStyle, true, false}, // a pop-up rule blocks no files
 		{"https://sub.ads.example.com/a.png", "news.com", tImage, true, true},
 		{"https://notads.example.com/x.js", "news.com", tScript, true, false},
 		{"https://ads.example.com/allowed.js", "news.com", tScript, true, false},
