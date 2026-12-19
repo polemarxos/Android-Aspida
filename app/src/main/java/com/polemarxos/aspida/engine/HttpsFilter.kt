@@ -184,25 +184,21 @@ object HttpsFilter {
         else -> "CA certificate"
     }
 
-    /** The names on the way to the certificate screen, in the phone's language where known. */
-    fun installPath(): String = when (java.util.Locale.getDefault().language) {
-        "el" -> "\"Κρυπτογράφηση και διαπιστευτήρια\" → \"Εγκαταστήστε ένα πιστοποιητικό\""
-        else -> "\"Encryption & credentials\" → \"Install a certificate\""
-    }
 
     /** The settings screen that last opened (for the debug log). */
     @Volatile var lastScreen: String? = null
         private set
 
     /**
-     * Opens the security settings (the way to "CA certificate" is shown in the card). Android
+     * Opens Android's Settings, where the user pastes the copied word into the search box. Android
      * doesn't let apps open the certificate screen itself on every phone (not on Xiaomi), and
-     * the hidden shortcuts some phones have can open and close at once, so only these are used.
+     * the hidden shortcuts some phones have open the wrong screen or close at once.
      */
     fun openInstallScreen(ctx: Context) {
+        // The main Settings screen: its search box finds "CA certificate" on every phone.
         val screens = listOf(
-            "security" to Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS),
             "settings" to Intent(android.provider.Settings.ACTION_SETTINGS),
+            "security" to Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS),
         )
         for ((name, i) in screens) {
             if (runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) {

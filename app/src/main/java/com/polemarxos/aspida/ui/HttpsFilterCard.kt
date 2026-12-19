@@ -105,9 +105,8 @@ fun HttpsFilterCard(enabled: Boolean) {
                 }
                 val word = HttpsFilter.searchWord()
                 Text(
-                    "Tap Open Settings, scroll down to \"More security settings\" → ${HttpsFilter.installPath()} → " +
-                        "\"${word.replaceFirstChar { it.uppercase() }}\" → \"Install anyway\", and pick ${HttpsFilter.CERT_FILE_NAME} from Downloads.\n" +
-                        "Quicker: search Settings for \"$word\" (copied when you tap the button).",
+                    "Tap Open Settings, paste into the search box at the top (\"$word\" is copied) and open " +
+                        "\"${word.replaceFirstChar { it.uppercase() }}\" → \"Install anyway\", then pick ${HttpsFilter.CERT_FILE_NAME} from Downloads.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Button(onClick = {
