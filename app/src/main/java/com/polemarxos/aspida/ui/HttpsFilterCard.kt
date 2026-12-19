@@ -64,7 +64,7 @@ fun HttpsFilterCard(enabled: Boolean) {
 
     SectionCard("Ads inside web pages") {
         Text(
-            "Removes ads, empty ad boxes, cookie pop-ups and many video ads inside pages. Works in browsers.",
+            "Removes ads, empty ad boxes and cookie pop-ups inside pages. Works in browsers.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         val names = st.browsers.joinToString { it.label }.ifEmpty { "no browser found" }

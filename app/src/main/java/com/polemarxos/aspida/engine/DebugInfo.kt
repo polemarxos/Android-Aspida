@@ -41,7 +41,7 @@ object DebugInfo {
         appendLine("certificates: ${HttpsFilter.certReport(ctx)}, installed check now: ${HttpsFilter.certInstalled(ctx)}")
         appendLine("HTTPS filtering: ${Store.httpsFilter}, certificate installed: ${hs.installed}, browsers: ${hs.browsers.joinToString { it.label }}" +
             (if (hs.untrusted.isNotEmpty()) ", not trusted by: ${hs.untrusted.joinToString()}" else "") +
-            ", own sites never filtered: ${Store.httpsExcluded.size}, Guard DNS: ${Store.blockDoh}")
+            ", own sites never filtered: ${Store.httpsExcluded.size}")
         val rules = Store.rules().values
         appendLine("app rules: ${rules.count { it.wifi || it.mobile }} blocked, ${rules.count { it.bypass }} skip Aspida completely, block new apps: ${Store.blockNewApps}")
         appendLine()

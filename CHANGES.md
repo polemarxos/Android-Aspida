@@ -7,8 +7,7 @@
 - Firefox: a browser is set aside only when it refuses the certificate on several sites and accepted it on none; one site refusing (or an older refusal) no longer stops filtering for the whole browser. "Try again" button on the warning.
 - Now on by default (unless you turned them off yourself): AdGuard Tracking Protection (blocks error trackers like Sentry and Bugsnag) and AdGuard Cookie Notices (cookie pop-ups).
 - Fixed: some sites (like pornhub) lost their whole look (no styles or pictures), because a rule meant only for pop-up windows was used as a rule for every file.
-- **Home:** "HTTPS ad blocking" and "Guard DNS" (was "Stop apps' own DNS") switches are now on the Home screen. The "More blocking" card is gone, and so is "Block QUIC" (not needed: ads over QUIC are blocked by name).
-- **Guard DNS works with Firefox's and Chrome's own secure DNS:** for browsers with HTTPS filtering, Aspida answers their encrypted DNS itself (with the same blocking), so pages load without changing the browser's DNS setting.
+- **Home:** the "HTTPS ad blocking" switch is now on the Home screen. The "More blocking" card is gone, and so are "Block QUIC" (not needed: ads over QUIC are blocked by name) and "Stop apps' own DNS" (browsers like Firefox stopped loading pages with it).
 - Settings: the title is readable again in dark mode.
 - Debug log: shows step by step what happens to filtered browser connections, with the last 40 one by one.
 

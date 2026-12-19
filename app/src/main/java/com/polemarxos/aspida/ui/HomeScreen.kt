@@ -176,11 +176,6 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
                 "Also in encrypted connections",
                 Store.sniBlock, enabled = Store.adBlock,
             ) { Store.sniBlock = it; Control.applyOptions() }
-            SwitchRow(
-                "Guard DNS",
-                "Every site lookup is checked, also browsers' secure DNS",
-                Store.blockDoh,
-            ) { Store.blockDoh = it; Control.applyOptions() }
         }
 
         // Tiles in a row keep the same height when a label needs two lines.
