@@ -1,5 +1,8 @@
 # Changes
 
+## 1.5.5
+- Same as 1.5.4, with a new version number so phones that had a 1.5.4 test build get it as an update.
+
 ## 1.5.4
 - **Open Settings** opens Android's Settings and copies the search word ("CA certificate" in the phone's language): paste it in the search box at the top to get to the certificate screen.
 - **HTTPS filtering has its own switch now** (on). Turn it off if you don't want to install the certificate: the steps and the Home hint go away. Once the certificate is installed, filtering starts by itself.
