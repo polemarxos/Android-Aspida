@@ -143,27 +143,21 @@ object HttpsFilter {
         else -> "CA certificate"
     }
 
+    /** The names on the way to the certificate screen, in the phone's language where known. */
+    fun installPath(): String = when (java.util.Locale.getDefault().language) {
+        "el" -> "\"Κρυπτογράφηση και διαπιστευτήρια\" → \"Εγκατάσταση πιστοποιητικού\" → \"Πιστοποιητικό CA\""
+        else -> "\"Encryption & credentials\" → \"Install a certificate\" → \"CA certificate\""
+    }
+
     /**
-     * Opens Android's "Encryption & credentials" screen, where "Install a certificate → CA
-     * certificate" is (phones name it differently, so several ways are tried), else Settings.
-     * Returns true if that screen itself opened.
+     * Opens Android's security settings (the way to the certificate screen starts there on every
+     * phone). Screens deeper inside have no reliable shortcut: some phones open them and close
+     * them again at once.
      */
-    fun openInstallScreen(ctx: Context): Boolean {
-        val pm = ctx.packageManager
-        val direct = listOf(
-            Intent("android.settings.ENCRYPTION_AND_CREDENTIAL_SETTINGS"),
-            Intent().setClassName("com.android.settings", "com.android.settings.Settings\$EncryptionAndCredentialActivity"),
-            Intent().setClassName("com.android.settings", "com.android.settings.Settings\$CredentialStorageActivity"),
-            Intent().setClassName("com.android.settings", "com.android.settings.security.CredentialStorage"),
-        )
-        for (i in direct) {
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (i.resolveActivity(pm) != null && runCatching { ctx.startActivity(i) }.isSuccess) return true
-        }
+    fun openInstallScreen(ctx: Context) {
         for (i in listOf(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS), Intent(android.provider.Settings.ACTION_SETTINGS))) {
-            if (runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return false
+            if (runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
         }
-        return false
     }
 
     // ---- browsers ----
@@ -174,9 +168,9 @@ object HttpsFilter {
         for (p in knownBrowsers) {
             if (runCatching { pm.getApplicationInfo(p, 0) }.isSuccess) pkgs += p
         }
-        // Any other app that opens web pages in general.
-        val view = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/")).addCategory(Intent.CATEGORY_BROWSABLE)
-        runCatching { pm.queryIntentActivities(view, PackageManager.MATCH_ALL) }.getOrDefault(emptyList())
+        // Any other browser (apps that call themselves one; not download managers and the like).
+        val browser = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER)
+        runCatching { pm.queryIntentActivities(browser, PackageManager.MATCH_ALL) }.getOrDefault(emptyList())
             .forEach { pkgs += it.activityInfo.packageName }
         pkgs -= ctx.packageName
         return pkgs.mapNotNull { p ->

@@ -1,5 +1,9 @@
 # Changes
 
+## 1.5.3
+- Fixed: "Open Settings" did nothing on some phones. It opens the security settings again, and the card shows the exact way from there (in Greek on Greek phones): More security settings → Encryption & credentials → Install a certificate → CA certificate.
+- Only real browsers are filtered (download managers and other apps that open links are left out).
+
 ## 1.5.2
 - Home: the "Block ads inside web pages too" hint is now right under the protection status, at the top.
 

@@ -91,17 +91,15 @@ fun HttpsFilterCard(enabled: Boolean) {
             Step(2, "Install it", false) {
                 val word = HttpsFilter.searchWord()
                 Text(
-                    "Tap Open Settings. If you don't land on \"Encryption & credentials\", search Settings for \"$word\" " +
-                        "(it's copied, just paste). Then: Install a certificate → CA certificate → Install anyway → " +
-                        "${HttpsFilter.CERT_FILE_NAME} in Downloads.",
+                    "Tap Open Settings, scroll down and open \"More security settings\", then ${HttpsFilter.installPath()} → " +
+                        "\"Install anyway\", and pick ${HttpsFilter.CERT_FILE_NAME} from Downloads.\n" +
+                        "Can't find it? Search Settings for \"$word\" (copied when you tap the button).",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Button(onClick = {
                     ctx.getSystemService(android.content.ClipboardManager::class.java)
                         .setPrimaryClip(android.content.ClipData.newPlainText("search", word))
-                    if (!HttpsFilter.openInstallScreen(ctx)) {
-                        android.widget.Toast.makeText(ctx, "Search Settings for \"$word\" (copied)", android.widget.Toast.LENGTH_LONG).show()
-                    }
+                    HttpsFilter.openInstallScreen(ctx)
                 }) { Text("Open Settings") }
             }
         } else {
