@@ -49,6 +49,8 @@ object HttpsFilter {
         val browsers: List<Browser> = emptyList(),
         /** Browsers that rejected the certificate (filtering paused for them a while). */
         val untrusted: List<String> = emptyList(),
+        /** An Aspida certificate is installed, but not the current one (an older copy). */
+        val olderInstalled: Boolean = false,
     )
 
     private val _state = MutableStateFlow(State())
@@ -99,6 +101,27 @@ object HttpsFilter {
         }.getOrDefault(false)
     }
 
+    /** Names of the Aspida certificates the user installed (current or older). */
+    private fun installedAspidaCerts(): List<String> = runCatching {
+        val ks = KeyStore.getInstance("AndroidCAStore").apply { load(null) }
+        ks.aliases().toList().filter { it.startsWith("user:") }.mapNotNull { a ->
+            (ks.getCertificate(a) as? X509Certificate)?.subjectX500Principal?.name
+                ?.takeIf { it.contains("Aspida", ignoreCase = true) }
+                ?.substringAfter("CN=")?.substringBefore(",")
+        }
+    }.getOrDefault(emptyList())
+
+    /** For the debug log: Aspida's certificate and the ones installed on the phone. */
+    fun certReport(ctx: Context): String {
+        val ours = ca(ctx)?.first?.let { certificate(it) }?.subjectX500Principal?.name?.substringAfter("CN=")?.substringBefore(",")
+        val userCount = runCatching {
+            val ks = KeyStore.getInstance("AndroidCAStore").apply { load(null) }
+            ks.aliases().toList().count { it.startsWith("user:") }
+        }.getOrDefault(-1)
+        return "Aspida's certificate: ${ours ?: "none"}; installed by you: $userCount, of them Aspida's: " +
+            installedAspidaCerts().ifEmpty { listOf("none") }.joinToString()
+    }
+
     /** The authorities Android itself trusts (not the user's), to check real sites with. */
     private fun systemRoots(): List<String> = runCatching {
         val ks = KeyStore.getInstance("AndroidCAStore").apply { load(null) }
@@ -141,6 +164,23 @@ object HttpsFilter {
         "fr" -> "certificat CA"
         "es" -> "certificado de CA"
         "it" -> "certificato CA"
+        "pt" -> "certificado CA"
+        "nl" -> "CA-certificaat"
+        "pl" -> "certyfikat CA"
+        "ru" -> "сертификат ЦС"
+        "uk" -> "сертифікат ЦС"
+        "tr" -> "CA sertifikası"
+        "ro" -> "certificat CA"
+        "cs" -> "certifikát CA"
+        "hu" -> "CA-tanúsítvány"
+        "sv", "da" -> "CA-certifikat"
+        "nb", "no" -> "CA-sertifikat"
+        "fi" -> "CA-varmenne"
+        "id", "in" -> "sertifikat CA"
+        "vi" -> "chứng chỉ CA"
+        "zh" -> "CA 证书"
+        "ja" -> "CA 証明書"
+        "ko" -> "CA 인증서"
         else -> "CA certificate"
     }
 
@@ -167,14 +207,6 @@ object HttpsFilter {
         )
     }
 
-    /** Exported Settings screens about certificates or credentials (also for the debug log). */
-    fun settingsScreens(ctx: Context): List<String> = runCatching {
-        @Suppress("DEPRECATION")
-        ctx.packageManager.getPackageInfo("com.android.settings", android.content.pm.PackageManager.GET_ACTIVITIES)
-            .activities.orEmpty()
-            .filter { it.exported && Regex("cert|credential|encrypt", RegexOption.IGNORE_CASE).containsMatchIn(it.name) }
-            .map { it.name }
-    }.getOrDefault(emptyList())
 
     private var pending: List<Pair<String, Intent>> = emptyList()
     private var openedAt = 0L
@@ -246,7 +278,7 @@ object HttpsFilter {
             val arr = JSONObject(Native.httpsStatus()).optJSONArray("untrusted") ?: JSONArray()
             (0 until arr.length()).mapNotNull { i -> browsers.firstOrNull { it.appId == arr.getInt(i) % 100000 }?.label }
         }.getOrDefault(emptyList()) else emptyList()
-        _state.value = State(Store.httpsCertSaved, installed, browsers, untrusted)
+        _state.value = State(Store.httpsCertSaved, installed, browsers, untrusted, !installed && installedAspidaCerts().isNotEmpty())
         // The certificate was just installed (or removed): start (or stop) filtering by itself.
         if (before != null && before != ready && !applying) {
             val app = ctx.applicationContext

@@ -38,7 +38,7 @@ object DebugInfo {
         appendLine("lists: ${Blocklists.total.value} blocked servers")
         val hs = HttpsFilter.state.value
         appendLine("Settings screen opened for the certificate: ${HttpsFilter.lastScreen ?: "-"}")
-        appendLine("certificate screens on this phone: ${HttpsFilter.settingsScreens(ctx).joinToString { it.substringAfterLast('.') }.ifEmpty { "none found" }}")
+        appendLine("certificates: ${HttpsFilter.certReport(ctx)}, installed check now: ${HttpsFilter.certInstalled(ctx)}")
         appendLine("HTTPS filtering: ${Store.httpsFilter}, certificate installed: ${hs.installed}, browsers: ${hs.browsers.joinToString { it.label }}" +
             (if (hs.untrusted.isNotEmpty()) ", not trusted by: ${hs.untrusted.joinToString()}" else "") +
             ", own sites never filtered: ${Store.httpsExcluded.size}, Guard DNS: ${Store.blockDoh}")

@@ -96,6 +96,13 @@ fun HttpsFilterCard(enabled: Boolean) {
                 }) { Text(if (st.certSaved) "Save again" else "Save to Downloads") }
             }
             Step(2, "Install it", false) {
+                if (st.olderInstalled) {
+                    Text(
+                        "An older Aspida certificate is on the phone, not the current one. Save the new one (step 1) and install it. " +
+                            "You can remove the old one in Trusted credentials → User.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 val word = HttpsFilter.searchWord()
                 Text(
                     "Tap Open Settings, scroll down to \"More security settings\" → ${HttpsFilter.installPath()} → " +
