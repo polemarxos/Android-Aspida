@@ -1,7 +1,7 @@
 # Changes
 
 ## 1.5.4
-- **Open Settings** tries to open the certificate screen itself. If the phone closes a screen right away, Aspida opens the next one, ending at the security settings.
+- **Open Settings** opens the certificate screen itself where the phone allows it; otherwise (Xiaomi/HyperOS) the security settings, with the exact way from there in the card. If the phone closes a screen right away, Aspida opens the next one.
 - **HTTPS filtering has its own switch now** (on). Turn it off if you don't want to install the certificate: the steps and the Home hint go away. Once the certificate is installed, filtering starts by itself.
 - Fixed: WebSockets (live chats, notifications on sites) in filtered pages could stop.
 - Firefox: a browser is set aside only when it refuses the certificate on several sites and accepted it on none; one site refusing (or an older refusal) no longer stops filtering for the whole browser. "Try again" button on the warning.
@@ -9,7 +9,6 @@
 - Fixed: some sites (like pornhub) lost their whole look (no styles or pictures), because a rule meant only for pop-up windows was used as a rule for every file.
 - **Home:** "HTTPS ad blocking" and "Guard DNS" (was "Stop apps' own DNS") switches are now on the Home screen. The "More blocking" card is gone, and so is "Block QUIC" (not needed: ads over QUIC are blocked by name).
 - **Guard DNS works with Firefox's and Chrome's own secure DNS:** for browsers with HTTPS filtering, Aspida answers their encrypted DNS itself (with the same blocking), so pages load without changing the browser's DNS setting.
-- **Open Settings** also looks for the phone's own certificate screens (Xiaomi names them differently).
 - Settings: the title is readable again in dark mode.
 - Debug log: shows step by step what happens to filtered browser connections, with the last 40 one by one.
 

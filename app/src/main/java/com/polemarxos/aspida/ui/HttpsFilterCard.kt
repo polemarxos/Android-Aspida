@@ -98,9 +98,9 @@ fun HttpsFilterCard(enabled: Boolean) {
             Step(2, "Install it", false) {
                 val word = HttpsFilter.searchWord()
                 Text(
-                    "Tap Open Settings, then \"CA certificate\" → \"Install anyway\" and pick ${HttpsFilter.CERT_FILE_NAME} from Downloads.\n" +
-                        "Not on that screen? It's under \"More security settings\" → ${HttpsFilter.installPath()}, " +
-                        "or search Settings for \"$word\" (copied when you tap the button).",
+                    "Tap Open Settings, scroll down to \"More security settings\" → ${HttpsFilter.installPath()} → " +
+                        "\"${word.replaceFirstChar { it.uppercase() }}\" → \"Install anyway\", and pick ${HttpsFilter.CERT_FILE_NAME} from Downloads.\n" +
+                        "Quicker: search Settings for \"$word\" (copied when you tap the button).",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Button(onClick = {

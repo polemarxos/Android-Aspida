@@ -146,7 +146,7 @@ object HttpsFilter {
 
     /** The names on the way to the certificate screen, in the phone's language where known. */
     fun installPath(): String = when (java.util.Locale.getDefault().language) {
-        "el" -> "\"Κρυπτογράφηση και διαπιστευτήρια\" → \"Εγκατάσταση πιστοποιητικού\""
+        "el" -> "\"Κρυπτογράφηση και διαπιστευτήρια\" → \"Εγκαταστήστε ένα πιστοποιητικό\""
         else -> "\"Encryption & credentials\" → \"Install a certificate\""
     }
 
@@ -155,24 +155,16 @@ object HttpsFilter {
     // next one is tried (see onResumed).
     private fun installScreens(ctx: Context): List<Pair<String, Intent>> {
         fun comp(cls: String) = Intent().setClassName("com.android.settings", "com.android.settings.$cls")
-        // Phones name their screens differently (Xiaomi too): look for the certificate screens
-        // the Settings app has.
-        val found = settingsScreens(ctx)
-        fun named(vararg words: String, not: List<String> = emptyList()) = found.filter { n ->
-            words.any { n.contains(it, ignoreCase = true) } && not.none { n.contains(it, ignoreCase = true) }
-        }.map { n -> n.substringAfterLast('.') to Intent().setClassName("com.android.settings", n) }
-        val skip = listOf("Trusted", "UserCredential", "Usage", "Manage", "Reset", "Delete")
-        return named("InstallCert", "CertificateInstall", "InstallCa") +
-            listOf(
-                "install certificate" to comp("Settings\$InstallCertificateFromStorageActivity"),
-                "encryption & credentials" to Intent("android.settings.ENCRYPTION_AND_CREDENTIAL_SETTINGS"),
-                "encryption & credentials" to comp("Settings\$EncryptionAndCredentialActivity"),
-            ) +
-            named("EncryptionAndCredential", "CredentialStorage", "Credentials", not = skip) +
-            listOf(
-                "security" to Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS),
-                "settings" to Intent(android.provider.Settings.ACTION_SETTINGS),
-            )
+        // Android lets apps open the certificate screen itself only on some phones. Where it
+        // can't (Xiaomi/HyperOS among them: the screen isn't open to apps), the security
+        // settings open and the card shows the way from there.
+        return listOf(
+            "install certificate" to comp("Settings\$InstallCertificateFromStorageActivity"),
+            "encryption & credentials" to Intent("android.settings.ENCRYPTION_AND_CREDENTIAL_SETTINGS"),
+            "encryption & credentials" to comp("Settings\$EncryptionAndCredentialActivity"),
+            "security" to Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS),
+            "settings" to Intent(android.provider.Settings.ACTION_SETTINGS),
+        )
     }
 
     /** Exported Settings screens about certificates or credentials (also for the debug log). */
