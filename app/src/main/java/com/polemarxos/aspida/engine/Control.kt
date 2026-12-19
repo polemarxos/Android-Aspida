@@ -15,7 +15,7 @@ object Control {
             .put("log", Store.logEnabled)
             .put("adblock", Store.adBlock)
             .put("sni", Store.sniBlock)
-            .put("blockQuic", Store.blockQuic)
+            .put("blockQuic", false) // not needed: QUIC ads are blocked by name too
             .put("pathMtu", Tunnel.pathMtu)
             .put("netIpv6", Tunnel.networkIpv6)
             .put("dns", JSONArray(Store.upstreamDns(tunnel)))

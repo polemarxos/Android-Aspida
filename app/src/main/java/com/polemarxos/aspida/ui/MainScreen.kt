@@ -50,7 +50,7 @@ fun MainScreen(activity: MainActivity) {
 
     if (settings) {
         BackHandler { settings = false }
-        SettingsScreen(onBack = { settings = false })
+        androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.background) { SettingsScreen(onBack = { settings = false }) }
         return
     }
     BackHandler(enabled = tab != Tab.HOME) { tab = Tab.HOME }

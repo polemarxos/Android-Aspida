@@ -33,14 +33,15 @@ object DebugInfo {
         appendLine()
 
         appendLine("[Settings]")
-        appendLine("ad block: ${Store.adBlock}, HTTPS ad servers: ${Store.sniBlock}, block QUIC: ${Store.blockQuic}, log: ${Store.logEnabled}")
+        appendLine("ad block: ${Store.adBlock}, HTTPS ad servers: ${Store.sniBlock}, log: ${Store.logEnabled}")
         appendLine("DNS: ${Store.dnsChoice.label}, servers used: ${Store.upstreamDns(if (Tunnel.wanted()) Store.activeWg() else null)}")
         appendLine("lists: ${Blocklists.total.value} blocked servers")
         val hs = HttpsFilter.state.value
         appendLine("Settings screen opened for the certificate: ${HttpsFilter.lastScreen ?: "-"}")
+        appendLine("certificate screens on this phone: ${HttpsFilter.settingsScreens(ctx).joinToString { it.substringAfterLast('.') }.ifEmpty { "none found" }}")
         appendLine("HTTPS filtering: ${Store.httpsFilter}, certificate installed: ${hs.installed}, browsers: ${hs.browsers.joinToString { it.label }}" +
             (if (hs.untrusted.isNotEmpty()) ", not trusted by: ${hs.untrusted.joinToString()}" else "") +
-            ", own sites never filtered: ${Store.httpsExcluded.size}, stop apps' own DNS: ${Store.blockDoh}")
+            ", own sites never filtered: ${Store.httpsExcluded.size}, Guard DNS: ${Store.blockDoh}")
         val rules = Store.rules().values
         appendLine("app rules: ${rules.count { it.wifi || it.mobile }} blocked, ${rules.count { it.bypass }} skip Aspida completely, block new apps: ${Store.blockNewApps}")
         appendLine()

@@ -13,7 +13,6 @@ import (
 	"net/netip"
 	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -560,7 +559,7 @@ func (e *Engine) outbound(pkt []byte) {
 			act := ActAllowed
 			if o.AdBlock && o.SNI && blocklist.Load().Blocked(sni) {
 				act = ActSNI
-			} else if o.BlockDoH && isDoHServer(sni) {
+			} else if o.BlockDoH && isDoHServer(sni) && !(f.filter && answersDoH(f.uid)) {
 				act = ActDoH
 			}
 			if act != ActAllowed {
@@ -712,20 +711,11 @@ func (e *Engine) dnsQuery(p *packet, pkt []byte) {
 		e.writeTun(buildUDP(p.dstAP(), p.srcAP(), noAnswerResponse(p.payload, q)))
 		return
 	}
-	if opts.Load().BlockDoH && strings.EqualFold(strings.TrimSuffix(q.name, "."), "use-application-dns.net") {
-		// Firefox's signal ("canary"): this network filters DNS, so don't turn on DNS over HTTPS.
-		resp := noAnswerResponse(p.payload, q)
-		if len(resp) > 3 {
-			resp[3] = resp[3]&0xf0 | 3 // NXDOMAIN
-		}
-		e.writeTun(buildUDP(p.dstAP(), p.srcAP(), resp))
-		return
-	}
 	act := ActAllowed
 	o := opts.Load()
 	if uid%100000 >= 10000 && fwBlocked(uid) {
 		act = ActFirewall
-	} else if o.BlockDoH && isDoHServer(q.name) {
+	} else if o.BlockDoH && isDoHServer(q.name) && !answersDoH(uid) {
 		act = ActDoH
 	} else if o.AdBlock && blocklist.Load().Blocked(q.name) {
 		act = ActAd

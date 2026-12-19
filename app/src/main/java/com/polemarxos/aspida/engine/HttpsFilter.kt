@@ -153,16 +153,36 @@ object HttpsFilter {
     // Screens that lead to "CA certificate", deepest first. Phones differ: some screens don't
     // exist, and some open and close again at once. When Aspida is back within a moment, the
     // next one is tried (see onResumed).
-    private fun installScreens(): List<Pair<String, Intent>> {
+    private fun installScreens(ctx: Context): List<Pair<String, Intent>> {
         fun comp(cls: String) = Intent().setClassName("com.android.settings", "com.android.settings.$cls")
-        return listOf(
-            "install certificate" to comp("Settings\$InstallCertificateFromStorageActivity"),
-            "encryption & credentials" to Intent("android.settings.ENCRYPTION_AND_CREDENTIAL_SETTINGS"),
-            "encryption & credentials" to comp("Settings\$EncryptionAndCredentialActivity"),
-            "security" to Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS),
-            "settings" to Intent(android.provider.Settings.ACTION_SETTINGS),
-        )
+        // Phones name their screens differently (Xiaomi too): look for the certificate screens
+        // the Settings app has.
+        val found = settingsScreens(ctx)
+        fun named(vararg words: String, not: List<String> = emptyList()) = found.filter { n ->
+            words.any { n.contains(it, ignoreCase = true) } && not.none { n.contains(it, ignoreCase = true) }
+        }.map { n -> n.substringAfterLast('.') to Intent().setClassName("com.android.settings", n) }
+        val skip = listOf("Trusted", "UserCredential", "Usage", "Manage", "Reset", "Delete")
+        return named("InstallCert", "CertificateInstall", "InstallCa") +
+            listOf(
+                "install certificate" to comp("Settings\$InstallCertificateFromStorageActivity"),
+                "encryption & credentials" to Intent("android.settings.ENCRYPTION_AND_CREDENTIAL_SETTINGS"),
+                "encryption & credentials" to comp("Settings\$EncryptionAndCredentialActivity"),
+            ) +
+            named("EncryptionAndCredential", "CredentialStorage", "Credentials", not = skip) +
+            listOf(
+                "security" to Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS),
+                "settings" to Intent(android.provider.Settings.ACTION_SETTINGS),
+            )
     }
+
+    /** Exported Settings screens about certificates or credentials (also for the debug log). */
+    fun settingsScreens(ctx: Context): List<String> = runCatching {
+        @Suppress("DEPRECATION")
+        ctx.packageManager.getPackageInfo("com.android.settings", android.content.pm.PackageManager.GET_ACTIVITIES)
+            .activities.orEmpty()
+            .filter { it.exported && Regex("cert|credential|encrypt", RegexOption.IGNORE_CASE).containsMatchIn(it.name) }
+            .map { it.name }
+    }.getOrDefault(emptyList())
 
     private var pending: List<Pair<String, Intent>> = emptyList()
     private var openedAt = 0L
@@ -173,7 +193,7 @@ object HttpsFilter {
 
     fun openInstallScreen(ctx: Context) {
         val pm = ctx.packageManager
-        pending = installScreens().filter { (_, i) ->
+        pending = installScreens(ctx).filter { (_, i) ->
             val ai = runCatching { i.resolveActivityInfo(pm, 0) }.getOrNull()
             ai != null && (ai.exported || ai.packageName == ctx.packageName)
         }.distinctBy { (_, i) -> i.resolveActivity(pm) }

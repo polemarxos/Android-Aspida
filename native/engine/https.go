@@ -439,6 +439,9 @@ func (e *Engine) handleHTTPS(in net.Conn, dst netip.AddrPort, uid int, tunnel bo
 		passThrough(client, dial)
 		return
 	}
+	if isDoHServer(sni) && answersDoH(uid) && e.serveDoH(client, sni, uid, cfg, hello) {
+		return
+	}
 	protos := []string{}
 	for _, p := range alpnOf(hello) {
 		if p == "h2" || p == "http/1.1" {

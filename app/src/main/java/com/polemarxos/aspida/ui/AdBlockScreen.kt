@@ -147,24 +147,6 @@ fun AdBlockScreen() {
             SwitchRow("Update every week", null, Store.autoUpdateLists) { Store.autoUpdateLists = it }
         }
 
-        SectionCard("More blocking") {
-            SwitchRow(
-                "Block HTTPS ad servers",
-                "Also blocks ads in encrypted connections (HTTPS and QUIC)",
-                Store.sniBlock, enabled = adBlock,
-            ) { Store.sniBlock = it; Control.applyOptions() }
-            SwitchRow(
-                "Stop apps' own DNS",
-                "Browsers and apps can look up sites past Aspida. This stops it, so every lookup is checked (recommended).",
-                Store.blockDoh,
-            ) { Store.blockDoh = it; Control.applyOptions() }
-            SwitchRow(
-                "Block QUIC",
-                "Not needed: ads over QUIC are blocked too. Turn on only if a site shows ads.",
-                Store.blockQuic,
-            ) { Store.blockQuic = it; Control.applyOptions() }
-        }
-
         DomainList(
             "My blocked domains", "Always blocked",
             Store.blockedDomains, onAdd = { Store.blockedDomains = Store.blockedDomains + it; reload() },

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -114,7 +115,7 @@ func setupHTTPSFilter(t *testing.T, site *testSite, uid int, extra string) strin
 		t.Fatal(err)
 	}
 	list := filepath.Join(t.TempDir(), "list.txt")
-	os.WriteFile(list, []byte("||site.test/ads/*\n##.ad-box\nsite.test##.sponsor\n"), 0o644)
+	os.WriteFile(list, []byte("||site.test/ads/*\n##.ad-box\nsite.test##.sponsor\n||adhost.test^\n"), 0o644)
 	if _, err := LoadBlocklist(fmt.Sprintf(`{"files":[%q],"pages":true}`, list)); err != nil {
 		t.Fatal(err)
 	}
@@ -193,8 +194,38 @@ func TestHTTPSFilterDirect(t *testing.T) {
 		}
 		return buf[:n]
 	}
+	// Apps without HTTPS filtering can't use their own DNS server.
+	SetOptions(`{"adblock":true,"sni":true,"dns":["127.0.0.1"],"log":true,"https":true,"browsers":[],"blockDoh":true}`)
 	if _, addrs := dnsAnswers(ask("mozilla.cloudflare-dns.com", dnsTypeA)); len(addrs) != 1 || !addrs[0].IsUnspecified() {
 		t.Fatalf("DoH server not blocked: %v", addrs)
+	}
+	SetOptions(`{"adblock":true,"sni":true,"dns":["127.0.0.1"],"log":true,"https":true,"browsers":[10300],"blockDoh":true}`)
+
+	// A filtered browser's own encrypted DNS is answered by Aspida, with blocking.
+	doh := browser(ph, addr, "mozilla.cloudflare-dns.com", aspidaCA)
+	askDoH := func(name string, qt uint16) []byte {
+		resp, err := doh.Post("https://mozilla.cloudflare-dns.com/dns-query", "application/dns-message", bytes.NewReader(dnsQueryMsg(7, name, qt)))
+		if err != nil {
+			t.Fatalf("DoH %s: %v", name, err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/dns-message" {
+			t.Fatalf("DoH %s: %d %q", name, resp.StatusCode, b)
+		}
+		return b
+	}
+	if _, addrs := dnsAnswers(askDoH("adhost.test", dnsTypeA)); len(addrs) != 1 || !addrs[0].IsUnspecified() {
+		t.Fatalf("ad name not blocked over DoH: %v", addrs)
+	}
+	if r := askDoH("site.test", dnsTypeHTTPS); r[3]&0x0f != 0 || r[7] != 0 {
+		t.Fatalf("HTTPS record answered over DoH: %x", r)
+	}
+	if r := askDoH(firefoxCanary, dnsTypeA); r[3]&0x0f != 3 {
+		t.Fatalf("canary over DoH: %x", r)
+	}
+	if !strings.Contains(Diagnostics(), "DNS answered by Aspida") {
+		t.Fatal("DoH not answered by Aspida")
 	}
 	if r := ask("site.test", dnsTypeHTTPS); r[3]&0x0f != 0 || r[7] != 0 {
 		t.Fatalf("HTTPS record answered: %x", r)
