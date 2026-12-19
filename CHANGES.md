@@ -1,5 +1,8 @@
 # Changes
 
+## 1.5.2
+- Home: the "Block ads inside web pages too" hint is now right under the protection status, at the top.
+
 ## 1.5.1
 - **Open Settings** now goes straight to "Encryption & credentials" where the phone allows it; otherwise the word to search for (in the phone's language) is copied, ready to paste in Settings' search.
 - **Home** shows a hint to set up ad blocking inside web pages until it's done ("Not now" hides it).

@@ -125,6 +125,12 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
             }
         }
 
+        val https by HttpsFilter.state.collectAsState()
+        LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { HttpsFilter.refresh(ctx) } }
+        if (Store.adBlock && !(Store.httpsFilter && https.installed) && !Store.httpsHintHidden && https.browsers.isNotEmpty()) {
+            HttpsHint(onOpen = { onTab(Tab.ADS) }, onHide = { Store.httpsHintHidden = true })
+        }
+
         SectionCard {
             SwitchRow(
                 "WireGuard tunnel",
@@ -168,12 +174,6 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
         }
 
         // Tiles in a row keep the same height when a label needs two lines.
-        val https by HttpsFilter.state.collectAsState()
-        LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { HttpsFilter.refresh(ctx) } }
-        if (Store.adBlock && !(Store.httpsFilter && https.installed) && !Store.httpsHintHidden && https.browsers.isNotEmpty()) {
-            HttpsHint(onOpen = { onTab(Tab.ADS) }, onHide = { Store.httpsHintHidden = true })
-        }
-
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatTile("Ads blocked", formatCount(totals.adsBlocked), Modifier.weight(1f).fillMaxHeight()) { onTab(Tab.LOG) }
             StatTile("Data saved (about)", formatBytes(totals.dataSaved), Modifier.weight(1f).fillMaxHeight()) { onTab(Tab.ADS) }
