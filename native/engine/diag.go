@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -62,9 +63,54 @@ type diagStats struct {
 	wgHandshakes, wgRetries                atomic.Int64
 	mssClamped, wgSplitSends               atomic.Int64
 	httpsFiltered                          atomic.Int64
+	httpFiltered                           atomic.Int64
 
 	errMu  sync.Mutex
 	errors []string // the last problems, newest last
+
+	// Page filtering: how each browser connection ended up (to find where it stops).
+	stepMu   sync.Mutex
+	steps    map[string]int64
+	stepApps map[int]int64 // connections handed to filtering, by app
+	stepErr  string
+}
+
+func (d *diagStats) step(name string) {
+	d.stepMu.Lock()
+	if d.steps == nil {
+		d.steps = map[string]int64{}
+	}
+	d.steps[name]++
+	d.stepMu.Unlock()
+}
+
+func (d *diagStats) stepApp(uid int) {
+	d.stepMu.Lock()
+	if d.stepApps == nil {
+		d.stepApps = map[int]int64{}
+	}
+	d.stepApps[uid%100000]++
+	d.stepMu.Unlock()
+}
+
+func (d *diagStats) stepError(where, host string, err error) {
+	d.stepMu.Lock()
+	d.stepErr = time.Now().UTC().Format("15:04:05") + " " + where + " " + safeHost(host) + ": " + shortErr(err)
+	d.stepMu.Unlock()
+}
+
+func (d *diagStats) stepReport() map[string]any {
+	d.stepMu.Lock()
+	defer d.stepMu.Unlock()
+	st := map[string]int64{}
+	for k, v := range d.steps {
+		st[k] = v
+	}
+	apps := map[string]int64{}
+	for k, v := range d.stepApps {
+		apps[strconv.Itoa(k)] = v
+	}
+	return map[string]any{"steps": st, "by_app": apps, "last_error": d.stepErr}
 }
 
 var diag = newDiag()
@@ -166,7 +212,9 @@ func Diagnostics() string {
 		"direct_udp":                 map[string]int64{"dial_failed": d.udpDialFailed.Load()},
 		"quic":                       map[string]any{"checked": d.quicChecked.Load(), "name_found": d.quicNamed.Load(), "no_name": d.quicNoName.Load(), "blocked": d.quicBlocked.Load(), "hold_time": d.quicHold.report()},
 		"https_filtered_connections": d.httpsFiltered.Load(),
+		"http_filtered_connections":  d.httpFiltered.Load(),
 		"https_status":               json.RawMessage(HTTPSStatus()),
+		"page_filtering":             d.stepReport(),
 		"refused":                    map[string]int64{"ipv6_no_route": d.v6Refused.Load(), "udp_unreachable": d.unreachableSent.Load(), "tcp_reset": d.resetsSent.Load()},
 		"options":                    opts.Load(),
 		"tunnel":                     json.RawMessage(WGStatus()),

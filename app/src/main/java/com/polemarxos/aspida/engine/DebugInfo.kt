@@ -37,6 +37,7 @@ object DebugInfo {
         appendLine("DNS: ${Store.dnsChoice.label}, servers used: ${Store.upstreamDns(if (Tunnel.wanted()) Store.activeWg() else null)}")
         appendLine("lists: ${Blocklists.total.value} blocked servers")
         val hs = HttpsFilter.state.value
+        appendLine("HTTP filtering: ${Store.httpFilter}, settings screen opened: ${HttpsFilter.lastScreen ?: "-"}")
         appendLine("HTTPS filtering: ${Store.httpsFilter}, certificate installed: ${hs.installed}, browsers: ${hs.browsers.joinToString { it.label }}" +
             (if (hs.untrusted.isNotEmpty()) ", not trusted by: ${hs.untrusted.joinToString()}" else "") +
             ", own sites never filtered: ${Store.httpsExcluded.size}, stop apps' own DNS: ${Store.blockDoh}")

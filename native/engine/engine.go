@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,6 +37,7 @@ type Options struct {
 	Log bool `json:"log"`
 	// HTTPS filtering for the browsers listed (app ids).
 	HTTPS    bool  `json:"https"`
+	HTTP     bool  `json:"http"` // plain web pages (port 80) in the same browsers
 	Browsers []int `json:"browsers"`
 	// BlockDoH stops apps from using their own encrypted DNS, so every lookup is filtered.
 	BlockDoH bool `json:"blockDoh"`
@@ -660,6 +662,11 @@ func (e *Engine) newFlow(p *packet, key flowKey) *flow {
 		f.blocked = ActDoH
 	case p.proto == protoTCP && p.dport == filterPort && p.tcpFlags&tcpSYN != 0 && filtersHTTPS(f.uid):
 		f.filter = true
+		diag.step("https_handed_over")
+		diag.stepApp(f.uid)
+	case p.proto == protoTCP && p.dport == httpPort && p.tcpFlags&tcpSYN != 0 && filtersHTTP(f.uid):
+		f.filter = true
+		diag.step("http_handed_over")
 	}
 	e.flowsMu.Lock()
 	e.flows[key] = f
@@ -695,6 +702,15 @@ func (e *Engine) dnsQuery(p *packet, pkt []byte) {
 		// No HTTPS records for filtered browsers: they carry the keys for encrypted server
 		// names (ECH) and QUIC hints, which would get around the filter.
 		e.writeTun(buildUDP(p.dstAP(), p.srcAP(), noAnswerResponse(p.payload, q)))
+		return
+	}
+	if opts.Load().BlockDoH && strings.EqualFold(strings.TrimSuffix(q.name, "."), "use-application-dns.net") {
+		// Firefox's signal ("canary"): this network filters DNS, so don't turn on DNS over HTTPS.
+		resp := noAnswerResponse(p.payload, q)
+		if len(resp) > 3 {
+			resp[3] = resp[3]&0xf0 | 3 // NXDOMAIN
+		}
+		e.writeTun(buildUDP(p.dstAP(), p.srcAP(), resp))
 		return
 	}
 	act := ActAllowed

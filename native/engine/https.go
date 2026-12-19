@@ -113,6 +113,14 @@ func SetHTTPS(js string) error {
 	if err := json.Unmarshal([]byte(js), &in); err != nil {
 		return err
 	}
+	ex := map[string]bool{}
+	for _, d := range append(defaultHTTPSExclusions, in.Exclude...) {
+		if d = cleanDomain(d); d != "" {
+			ex[d] = true
+		}
+	}
+	siteExclude.Store(&ex)
+	resetTrust()
 	if in.Cert == "" {
 		httpsCfg.Store(nil)
 		return nil
@@ -134,7 +142,7 @@ func SetHTTPS(js string) error {
 	if err != nil {
 		return err
 	}
-	c := &httpsConfig{caCert: ca, caKey: key, leafKey: leafKey, exclude: map[string]bool{}, leaves: map[string]*tls.Certificate{}}
+	c := &httpsConfig{caCert: ca, caKey: key, leafKey: leafKey, exclude: ex, leaves: map[string]*tls.Certificate{}}
 	pool := x509.NewCertPool()
 	for _, r := range in.Roots {
 		pool.AppendCertsFromPEM([]byte(r))
@@ -145,11 +153,6 @@ func SetHTTPS(js string) error {
 		}
 	}
 	c.roots = pool
-	for _, d := range append(defaultHTTPSExclusions, in.Exclude...) {
-		if d = cleanDomain(d); d != "" {
-			c.exclude[d] = true
-		}
-	}
 	httpsCfg.Store(c)
 	return nil
 }
@@ -205,24 +208,55 @@ func (c *httpsConfig) leaf(name string) (*tls.Certificate, error) {
 // ---- which connections ----
 
 // Browsers that rejected Aspida's certificate (Firefox before its setting is on, for example):
-// their connections pass through for a while, so pages keep working.
+// their connections pass through for a while, so pages keep working. One site rejecting it
+// (an app part with its own trusted list) only lets that site through; the whole browser only
+// when it rejects several sites and accepted none lately.
 var (
 	untrustedMu sync.Mutex
 	untrusted   = map[int]time.Time{}
 	rejects     = map[int][]time.Time{}
+	hostRejects = map[string]int{}
+	hostPass    = map[string]time.Time{}
+	trustedAt   = map[int]time.Time{}
 )
+
+const untrustedFor = 10 * time.Minute
 
 func browserTrusts(uid int) bool {
 	untrustedMu.Lock()
 	defer untrustedMu.Unlock()
-	t, ok := untrusted[uid]
+	t, ok := untrusted[uid%100000]
+	return !ok || time.Since(t) > untrustedFor
+}
+
+func hostTrusted(uid int, host string) bool {
+	untrustedMu.Lock()
+	defer untrustedMu.Unlock()
+	t, ok := hostPass[strconv.Itoa(uid%100000)+" "+host]
 	return !ok || time.Since(t) > 30*time.Minute
 }
 
-func noteReject(uid int) {
+func noteTrusted(uid int) {
+	untrustedMu.Lock()
+	trustedAt[uid%100000] = time.Now()
+	delete(untrusted, uid%100000)
+	untrustedMu.Unlock()
+}
+
+func noteReject(uid int, host string) {
+	uid %= 100000
 	untrustedMu.Lock()
 	defer untrustedMu.Unlock()
 	now := time.Now()
+	hk := strconv.Itoa(uid) + " " + host
+	hostRejects[hk]++
+	if hostRejects[hk] >= 2 {
+		hostPass[hk] = now
+		delete(hostRejects, hk)
+	}
+	if t, ok := trustedAt[uid]; ok && now.Sub(t) < 10*time.Minute {
+		return // the browser accepts the certificate: only this site is a problem
+	}
 	var recent []time.Time
 	for _, t := range rejects[uid] {
 		if now.Sub(t) < 2*time.Minute {
@@ -238,12 +272,22 @@ func noteReject(uid int) {
 	}
 }
 
+// resetTrust forgets earlier rejections (the user changed a setting, or tapped Try again).
+func resetTrust() {
+	untrustedMu.Lock()
+	untrusted = map[int]time.Time{}
+	rejects = map[int][]time.Time{}
+	hostRejects = map[string]int{}
+	hostPass = map[string]time.Time{}
+	untrustedMu.Unlock()
+}
+
 // HTTPSStatus reports which browsers rejected the certificate: {"untrusted":[uid,…]}.
 func HTTPSStatus() string {
 	untrustedMu.Lock()
 	var u []int
 	for uid, t := range untrusted {
-		if time.Since(t) < 30*time.Minute {
+		if time.Since(t) < untrustedFor {
 			u = append(u, uid)
 		}
 	}
@@ -348,7 +392,12 @@ type dialFunc func(ctx context.Context) (net.Conn, error)
 
 // handleHTTPS takes over one browser connection to port 443.
 func (e *Engine) handleHTTPS(in net.Conn, dst netip.AddrPort, uid int, tunnel bool) {
-	defer in.Close()
+	keep := false
+	defer func() {
+		if !keep {
+			in.Close()
+		}
+	}()
 	cfg := httpsCfg.Load()
 	dial := func(ctx context.Context) (net.Conn, error) {
 		if tunnel && e.wg != nil {
@@ -366,7 +415,20 @@ func (e *Engine) handleHTTPS(in net.Conn, dst netip.AddrPort, uid int, tunnel bo
 	if err == nil {
 		sni = parseSNI(hello)
 	}
-	if err != nil || sni == "" || cfg == nil || cfg.excluded(sni) {
+	switch {
+	case err != nil:
+		diag.step("pass_no_tls_hello")
+		diag.stepError("hello", "", err)
+	case sni == "":
+		diag.step("pass_no_server_name")
+	case cfg == nil:
+		diag.step("pass_not_ready")
+	case cfg.excluded(sni):
+		diag.step("pass_never_filtered_site")
+	case !hostTrusted(uid, sni):
+		diag.step("pass_site_rejected_before")
+	}
+	if err != nil || sni == "" || cfg == nil || cfg.excluded(sni) || !hostTrusted(uid, sni) {
 		passThrough(client, dial)
 		return
 	}
@@ -383,6 +445,8 @@ func (e *Engine) handleHTTPS(in net.Conn, dst netip.AddrPort, uid int, tunnel bo
 	cancel()
 	if err != nil {
 		diag.problem("HTTPS filtering: %s not filtered (%v)", safeHost(sni), shortErr(err))
+		diag.step("pass_server_check_failed")
+		diag.stepError("server", sni, err)
 		passThrough(client, dial)
 		return
 	}
@@ -404,14 +468,20 @@ func (e *Engine) handleHTTPS(in net.Conn, dst netip.AddrPort, uid int, tunnel bo
 	tc.SetDeadline(time.Now().Add(20 * time.Second))
 	if err := tc.Handshake(); err != nil {
 		up.Close()
+		diag.stepError("browser", sni, err)
 		if strings.Contains(err.Error(), "remote error") || errors.Is(err, io.EOF) {
-			noteReject(uid)
+			diag.step("browser_rejected_certificate")
+			noteReject(uid, sni)
+		} else {
+			diag.step("browser_handshake_failed")
 		}
 		return
 	}
 	tc.SetDeadline(time.Time{})
+	noteTrusted(uid)
+	diag.step("filtered")
 	diag.httpsFiltered.Add(1)
-	serveFiltered(tc, up, sni, uid, dial, cfg, protos)
+	keep = serveFiltered(tc, up, sni, uid, dial, cfg, protos)
 }
 
 func shortErr(err error) string {
@@ -532,6 +602,8 @@ type oneConn struct {
 	done chan struct{}
 	once sync.Once
 	used atomic.Bool
+	// hijacked: a WebSocket took the connection over; its handler closes it when done.
+	hijacked atomic.Bool
 }
 
 func (l *oneConn) Accept() (net.Conn, error) {
@@ -541,12 +613,21 @@ func (l *oneConn) Accept() (net.Conn, error) {
 	<-l.done
 	return nil, net.ErrClosed
 }
-func (l *oneConn) Close() error   { l.once.Do(func() { close(l.done) }); return nil }
+func (l *oneConn) Close() error { l.once.Do(func() { close(l.done) }); return nil }
+func (l *oneConn) state(c net.Conn, s http.ConnState) {
+	if s == http.StateHijacked {
+		l.hijacked.Store(true)
+	}
+	if s == http.StateClosed || s == http.StateHijacked {
+		l.Close()
+	}
+}
+
 func (l *oneConn) Addr() net.Addr { return l.c.LocalAddr() }
 
 // serveFiltered reads the browser's requests on tc and passes them to the real server,
 // stopping ads and changing pages on the way.
-func serveFiltered(tc *tls.Conn, up *tls.Conn, sni string, uid int, dial dialFunc, cfg *httpsConfig, protos []string) {
+func serveFiltered(tc *tls.Conn, up *tls.Conn, sni string, uid int, dial dialFunc, cfg *httpsConfig, protos []string) (hijacked bool) {
 	var first atomic.Pointer[tls.Conn]
 	first.Store(up)
 	tr := &http.Transport{
@@ -586,21 +667,22 @@ func serveFiltered(tc *tls.Conn, up *tls.Conn, sni string, uid int, dial dialFun
 		ReadHeaderTimeout: 60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		ErrorLog:          nullLogger,
-		ConnState: func(c net.Conn, s http.ConnState) {
-			if s == http.StateClosed || s == http.StateHijacked {
-				l.Close()
-			}
-		},
+		ConnState:         l.state,
 	}
 	_ = srv.Serve(l)
+	if l.hijacked.Load() {
+		return true
+	}
 	tc.Close()
+	return false
 }
 
 type pageProxy struct {
-	sni string
-	uid int
-	tr  *http.Transport
-	rp  *httputil.ReverseProxy
+	plain bool // HTTP (port 80): one connection can be for several sites
+	sni   string
+	uid   int
+	tr    *http.Transport
+	rp    *httputil.ReverseProxy
 }
 
 // requestType tells what a request is for, from the headers browsers send (Sec-Fetch-Dest).
@@ -656,7 +738,11 @@ func registrable(h string) string {
 
 func (h *pageProxy) describe(r *http.Request) *Request {
 	host := hostOnly(r.Host)
-	q := &Request{URL: "https://" + host + r.URL.RequestURI(), Host: host, Type: requestType(r)}
+	scheme := "https://"
+	if h.plain {
+		scheme = "http://"
+	}
+	q := &Request{URL: scheme + host + r.URL.RequestURI(), Host: host, Type: requestType(r)}
 	page := ""
 	if ref, err := urlHost(r.Header.Get("Referer")); err == nil {
 		page = ref
@@ -697,7 +783,7 @@ var transparentGIF, _ = base64.StdEncoding.DecodeString("R0lGODlhAQABAIAAAAAAAP/
 
 func (h *pageProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	host := hostOnly(r.Host)
-	if host != h.sni {
+	if !h.plain && host != h.sni {
 		// A connection is for one site: the browser opens another for this one.
 		w.WriteHeader(http.StatusMisdirectedRequest)
 		return
@@ -707,12 +793,16 @@ func (h *pageProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := h.describe(r)
-	if pf := pageFilter.Load(); pf != nil && pf.Blocked(q) {
+	if pf := pageFilter.Load(); pf != nil && !(h.plain && siteExcluded(host)) && pf.Blocked(q) {
 		path := r.URL.Path
 		if len(path) > 90 {
 			path = path[:90]
 		}
-		Log.add(Event{UID: h.uid, Kind: "page", Host: host, Path: path, Port: 443, Act: ActPage})
+		port := 443
+		if h.plain {
+			port = 80
+		}
+		Log.add(Event{UID: h.uid, Kind: "page", Host: host, Path: path, Port: port, Act: ActPage})
 		switch q.Type {
 		case tDocument:
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -745,8 +835,13 @@ func isPage(r *http.Request) bool {
 }
 
 func (h *pageProxy) rewrite(pr *httputil.ProxyRequest) {
-	pr.Out.URL.Scheme = "https"
-	pr.Out.URL.Host = h.sni
+	if h.plain {
+		pr.Out.URL.Scheme = "http"
+		pr.Out.URL.Host = pr.In.Host
+	} else {
+		pr.Out.URL.Scheme = "https"
+		pr.Out.URL.Host = h.sni
+	}
 	pr.Out.Host = pr.In.Host
 	if isPage(pr.In) {
 		// Pages come back plain or gzip, so Aspida can read them.
@@ -762,7 +857,8 @@ func (h *pageProxy) modify(resp *http.Response) error {
 		return nil
 	}
 	pf := pageFilter.Load()
-	if pf == nil {
+	host := hostOnly(resp.Request.Host)
+	if pf == nil || (h.plain && siteExcluded(host)) {
 		return nil
 	}
 	enc := strings.ToLower(resp.Header.Get("Content-Encoding"))
@@ -794,7 +890,7 @@ func (h *pageProxy) modify(resp *http.Response) error {
 		}
 		resp.Header.Del("Content-Encoding")
 	}
-	css := pf.CSS(h.sni, pageWords(body))
+	css := pf.CSS(host, pageWords(body))
 	if css != "" {
 		nonce := randomNonce()
 		allowStyleNonce(resp.Header, nonce)

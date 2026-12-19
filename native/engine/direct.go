@@ -118,7 +118,11 @@ func (d *directSink) handleTCP(r *tcp.ForwarderRequest) {
 	d.e.flowsMu.Lock()
 	f := d.e.flows[flowKey{protoTCP, src, dst}]
 	d.e.flowsMu.Unlock()
+	if f == nil && (dst.Port() == filterPort || dst.Port() == httpPort) {
+		diag.step("no_flow_found")
+	}
 	if f != nil && f.filter {
+		diag.step("reached_aspida")
 		// HTTPS filtering: the connection ends here; Aspida opens its own.
 		var wq waiter.Queue
 		ep, terr := r.CreateEndpoint(&wq)
@@ -128,7 +132,12 @@ func (d *directSink) handleTCP(r *tcp.ForwarderRequest) {
 		}
 		r.Complete(false)
 		ep.SocketOptions().SetKeepAlive(true)
-		go d.e.safely(func() { d.e.handleHTTPS(gonet.NewTCPConn(&wq, ep), dst, f.uid, f.tunnel) })
+		conn := gonet.NewTCPConn(&wq, ep)
+		if dst.Port() == httpPort {
+			go d.e.safely(func() { d.e.handleHTTP(conn, dst, f.uid, f.tunnel) })
+		} else {
+			go d.e.safely(func() { d.e.handleHTTPS(conn, dst, f.uid, f.tunnel) })
+		}
 		return
 	}
 	start := time.Now()

@@ -68,12 +68,7 @@ fun HttpsFilterCard(enabled: Boolean) {
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         val names = st.browsers.joinToString { it.label }.ifEmpty { "no browser found" }
-        SwitchRow(
-            "HTTPS filtering",
-            if (st.installed) "In $names" else "First install Aspida's certificate (below)",
-            Store.httpsFilter && st.installed, enabled = enabled && st.installed && !working,
-        ) { on ->
-            Store.httpsFilter = on
+        fun applyPages() {
             working = true
             scope.launch(Dispatchers.IO) {
                 Blocklists.apply(ctx) // loads (or frees) the rules for inside pages
@@ -81,8 +76,28 @@ fun HttpsFilterCard(enabled: Boolean) {
                 working = false
             }
         }
+        SwitchRow(
+            "HTTP filtering",
+            "Pages that start with http://. Nothing to set up.",
+            Store.httpFilter, enabled = enabled && !working,
+        ) { on ->
+            Store.httpFilter = on
+            applyPages()
+        }
+        SwitchRow(
+            "HTTPS filtering",
+            when {
+                !Store.httpsFilter -> "Off: ads inside most sites stay"
+                !st.installed -> "Most sites. Needs Aspida's certificate (2 steps below)"
+                else -> "In $names"
+            },
+            Store.httpsFilter, enabled = enabled && !working,
+        ) { on ->
+            Store.httpsFilter = on
+            applyPages()
+        }
 
-        if (!st.installed) {
+        if (Store.httpsFilter && !st.installed) {
             Step(1, "Save the certificate", st.certSaved) {
                 OutlinedButton(onClick = {
                     scope.launch(Dispatchers.IO) { error = HttpsFilter.saveCertificate(ctx) }
@@ -91,9 +106,9 @@ fun HttpsFilterCard(enabled: Boolean) {
             Step(2, "Install it", false) {
                 val word = HttpsFilter.searchWord()
                 Text(
-                    "Tap Open Settings, scroll down and open \"More security settings\", then ${HttpsFilter.installPath()} → " +
-                        "\"Install anyway\", and pick ${HttpsFilter.CERT_FILE_NAME} from Downloads.\n" +
-                        "Can't find it? Search Settings for \"$word\" (copied when you tap the button).",
+                    "Tap Open Settings, then \"CA certificate\" → \"Install anyway\" and pick ${HttpsFilter.CERT_FILE_NAME} from Downloads.\n" +
+                        "Not on that screen? It's under \"More security settings\" → ${HttpsFilter.installPath()}, " +
+                        "or search Settings for \"$word\" (copied when you tap the button).",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Button(onClick = {
@@ -102,7 +117,7 @@ fun HttpsFilterCard(enabled: Boolean) {
                     HttpsFilter.openInstallScreen(ctx)
                 }) { Text("Open Settings") }
             }
-        } else {
+        } else if (st.installed) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -111,7 +126,7 @@ fun HttpsFilterCard(enabled: Boolean) {
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 
-        if (st.browsers.any { HttpsFilter.isFirefoxBased(it.pkg) }) {
+        if (Store.httpsFilter && st.browsers.any { HttpsFilter.isFirefoxBased(it.pkg) }) {
             Text(
                 "Firefox needs one more step: Settings → About Firefox → tap the Firefox logo 5 times → go back → " +
                     "Secret settings → turn on \"Use third party CA certificates\".",
@@ -123,10 +138,12 @@ fun HttpsFilterCard(enabled: Boolean) {
                 Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    "${st.untrusted.joinToString()} doesn't trust the certificate yet, so its pages aren't filtered.",
+                    "${st.untrusted.joinToString()} didn't accept the certificate, so its pages aren't filtered for now. " +
+                        "If you just changed its setting, close it fully (swipe it away) and tap Try again.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
                 )
             }
+            TextButton(onClick = { scope.launch(Dispatchers.IO) { HttpsFilter.apply(ctx) } }) { Text("Try again") }
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {

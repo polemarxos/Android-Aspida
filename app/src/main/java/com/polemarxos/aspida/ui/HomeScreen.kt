@@ -127,7 +127,7 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
 
         val https by HttpsFilter.state.collectAsState()
         LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { HttpsFilter.refresh(ctx) } }
-        if (Store.adBlock && !(Store.httpsFilter && https.installed) && !Store.httpsHintHidden && https.browsers.isNotEmpty()) {
+        if (Store.adBlock && Store.httpsFilter && !https.installed && !Store.httpsHintHidden && https.browsers.isNotEmpty()) {
             HttpsHint(onOpen = { onTab(Tab.ADS) }, onHide = { Store.httpsHintHidden = true })
         }
 

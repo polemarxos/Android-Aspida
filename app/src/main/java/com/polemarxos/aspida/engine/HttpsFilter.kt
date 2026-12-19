@@ -9,6 +9,7 @@ import android.provider.MediaStore
 import android.util.Base64
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -145,19 +146,58 @@ object HttpsFilter {
 
     /** The names on the way to the certificate screen, in the phone's language where known. */
     fun installPath(): String = when (java.util.Locale.getDefault().language) {
-        "el" -> "\"Κρυπτογράφηση και διαπιστευτήρια\" → \"Εγκατάσταση πιστοποιητικού\" → \"Πιστοποιητικό CA\""
-        else -> "\"Encryption & credentials\" → \"Install a certificate\" → \"CA certificate\""
+        "el" -> "\"Κρυπτογράφηση και διαπιστευτήρια\" → \"Εγκατάσταση πιστοποιητικού\""
+        else -> "\"Encryption & credentials\" → \"Install a certificate\""
     }
 
-    /**
-     * Opens Android's security settings (the way to the certificate screen starts there on every
-     * phone). Screens deeper inside have no reliable shortcut: some phones open them and close
-     * them again at once.
-     */
+    // Screens that lead to "CA certificate", deepest first. Phones differ: some screens don't
+    // exist, and some open and close again at once. When Aspida is back within a moment, the
+    // next one is tried (see onResumed).
+    private fun installScreens(): List<Pair<String, Intent>> {
+        fun comp(cls: String) = Intent().setClassName("com.android.settings", "com.android.settings.$cls")
+        return listOf(
+            "install certificate" to comp("Settings\$InstallCertificateFromStorageActivity"),
+            "encryption & credentials" to Intent("android.settings.ENCRYPTION_AND_CREDENTIAL_SETTINGS"),
+            "encryption & credentials" to comp("Settings\$EncryptionAndCredentialActivity"),
+            "security" to Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS),
+            "settings" to Intent(android.provider.Settings.ACTION_SETTINGS),
+        )
+    }
+
+    private var pending: List<Pair<String, Intent>> = emptyList()
+    private var openedAt = 0L
+
+    /** The settings screen that last stayed open (for the debug log). */
+    @Volatile var lastScreen: String? = null
+        private set
+
     fun openInstallScreen(ctx: Context) {
-        for (i in listOf(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS), Intent(android.provider.Settings.ACTION_SETTINGS))) {
-            if (runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+        val pm = ctx.packageManager
+        pending = installScreens().filter { (_, i) ->
+            val ai = runCatching { i.resolveActivityInfo(pm, 0) }.getOrNull()
+            ai != null && (ai.exported || ai.packageName == ctx.packageName)
+        }.distinctBy { (_, i) -> i.resolveActivity(pm) }
+        openNext(ctx)
+    }
+
+    private fun openNext(ctx: Context) {
+        while (pending.isNotEmpty()) {
+            val (name, i) = pending.first()
+            pending = pending.drop(1)
+            if (runCatching { ctx.startActivity(Intent(i).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) {
+                lastScreen = name
+                openedAt = android.os.SystemClock.elapsedRealtime()
+                return
+            }
         }
+        openedAt = 0
+    }
+
+    /** Aspida's screen is back: if the settings screen closed at once, open the next one. */
+    fun onResumed(ctx: Context) {
+        if (openedAt == 0L) return
+        val quick = android.os.SystemClock.elapsedRealtime() - openedAt < 2000
+        if (quick && pending.isNotEmpty()) openNext(ctx) else { pending = emptyList(); openedAt = 0 }
     }
 
     // ---- browsers ----
@@ -188,27 +228,45 @@ object HttpsFilter {
         val browsers = installedBrowsers(ctx)
         browserIds = browsers.map { it.appId }
         ready = Store.httpsFilter && installed
+        val before = lastReady
+        lastReady = ready
         val untrusted = if (Native.available()) runCatching {
             val arr = JSONObject(Native.httpsStatus()).optJSONArray("untrusted") ?: JSONArray()
             (0 until arr.length()).mapNotNull { i -> browsers.firstOrNull { it.appId == arr.getInt(i) % 100000 }?.label }
         }.getOrDefault(emptyList()) else emptyList()
         _state.value = State(Store.httpsCertSaved, installed, browsers, untrusted)
+        // The certificate was just installed (or removed): start (or stop) filtering by itself.
+        if (before != null && before != ready && !applying) {
+            val app = ctx.applicationContext
+            com.polemarxos.aspida.App.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                Blocklists.apply(app)
+                push(app)
+            }
+        }
     }
+
+    @Volatile private var lastReady: Boolean? = null
+    @Volatile private var applying = false
 
     /** Gives the engine the current setup. */
     fun apply(ctx: Context) {
-        refresh(ctx)
+        applying = true
+        try {
+            refresh(ctx)
+            push(ctx)
+        } finally {
+            applying = false
+        }
+    }
+
+    private fun push(ctx: Context) {
         if (!Native.available()) return
+        val js = JSONObject().put("exclude", JSONArray(Store.httpsExcluded))
         if (ready) {
             val (cert, key) = ca(ctx) ?: return
-            val js = JSONObject()
-                .put("cert", cert).put("key", key)
-                .put("roots", JSONArray(systemRoots()))
-                .put("exclude", JSONArray(Store.httpsExcluded))
-            Native.setHTTPS(js.toString())
-        } else {
-            Native.setHTTPS("{}")
+            js.put("cert", cert).put("key", key).put("roots", JSONArray(systemRoots()))
         }
+        Native.setHTTPS(js.toString())
         Control.applyOptions()
     }
 

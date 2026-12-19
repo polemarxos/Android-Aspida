@@ -126,10 +126,15 @@ object Store {
         get() = bool("blockQuic", false)
         set(v) = setBool("blockQuic", v)
 
-    /** HTTPS filtering in browsers (needs Aspida's certificate installed). */
+    /** HTTPS filtering in browsers (works once Aspida's certificate is installed). On unless turned off. */
     var httpsFilter: Boolean
-        get() = bool("httpsFilter", false)
-        set(v) = setBool("httpsFilter", v)
+        get() = bool("httpsWanted", true)
+        set(v) = setBool("httpsWanted", v)
+
+    /** HTTP filtering: ads inside plain (http://) pages in browsers. No setup needed. */
+    var httpFilter: Boolean
+        get() = bool("httpFilter", true)
+        set(v) = setBool("httpFilter", v)
 
     /** Stop apps from using their own encrypted DNS, so every lookup is filtered. */
     var blockDoh: Boolean
