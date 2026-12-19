@@ -302,7 +302,9 @@ type phone struct {
 	stop chan struct{}
 }
 
-func newPhone(t *testing.T, addrs ...string) *phone {
+func newPhone(t *testing.T, addrs ...string) *phone { return newPhoneMTU(t, 1400, addrs...) }
+
+func newPhoneMTU(t *testing.T, mtu int, addrs ...string) *phone {
 	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_SEQPACKET, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -311,7 +313,7 @@ func newPhone(t *testing.T, addrs ...string) *phone {
 	for _, a := range addrs {
 		local = append(local, netip.MustParseAddr(a))
 	}
-	dev, tnet, err := netstack.CreateNetTUN(local, []netip.Addr{VirtualDNS}, 1400)
+	dev, tnet, err := netstack.CreateNetTUN(local, []netip.Addr{VirtualDNS}, mtu)
 	if err != nil {
 		t.Fatal(err)
 	}

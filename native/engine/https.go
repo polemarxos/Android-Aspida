@@ -391,7 +391,8 @@ func (c *bufConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 type dialFunc func(ctx context.Context) (net.Conn, error)
 
 // handleHTTPS takes over one browser connection to port 443.
-func (e *Engine) handleHTTPS(in net.Conn, dst netip.AddrPort, uid int, tunnel bool) {
+func (e *Engine) handleHTTPS(in net.Conn, dst netip.AddrPort, uid int, tunnel bool, f *flow) {
+	started := time.Now()
 	keep := false
 	defer func() {
 		if !keep {
@@ -419,6 +420,12 @@ func (e *Engine) handleHTTPS(in net.Conn, dst netip.AddrPort, uid int, tunnel bo
 	case err != nil:
 		diag.step("pass_no_tls_hello")
 		diag.stepError("hello", "", err)
+		host, sent := "", int64(-1)
+		if f != nil {
+			sent = f.appData.Load()
+			host, _ = f.appSNI.Load().(string)
+		}
+		diag.conn(uid, host, fmt.Sprintf("no hello: got %d bytes, app sent %d, %s, %s", br.Buffered(), sent, time.Since(started).Round(100*time.Millisecond), shortErr(err)))
 	case sni == "":
 		diag.step("pass_no_server_name")
 	case cfg == nil:
@@ -446,6 +453,7 @@ func (e *Engine) handleHTTPS(in net.Conn, dst netip.AddrPort, uid int, tunnel bo
 	if err != nil {
 		diag.problem("HTTPS filtering: %s not filtered (%v)", safeHost(sni), shortErr(err))
 		diag.step("pass_server_check_failed")
+		diag.conn(uid, sni, "server check failed: "+shortErr(err))
 		diag.stepError("server", sni, err)
 		passThrough(client, dial)
 		return
@@ -471,15 +479,18 @@ func (e *Engine) handleHTTPS(in net.Conn, dst netip.AddrPort, uid int, tunnel bo
 		diag.stepError("browser", sni, err)
 		if strings.Contains(err.Error(), "remote error") || errors.Is(err, io.EOF) {
 			diag.step("browser_rejected_certificate")
+			diag.conn(uid, sni, "browser refused: "+shortErr(err))
 			noteReject(uid, sni)
 		} else {
 			diag.step("browser_handshake_failed")
+			diag.conn(uid, sni, "handshake failed: "+shortErr(err))
 		}
 		return
 	}
 	tc.SetDeadline(time.Time{})
 	noteTrusted(uid)
 	diag.step("filtered")
+	diag.conn(uid, sni, "filtered ("+up.ConnectionState().NegotiatedProtocol+")")
 	diag.httpsFiltered.Add(1)
 	keep = serveFiltered(tc, up, sni, uid, dial, cfg, protos)
 }
@@ -656,6 +667,8 @@ func serveFiltered(tc *tls.Conn, up *tls.Conn, sni string, uid int, dial dialFun
 		ModifyResponse: h.modify,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if !errors.Is(err, context.Canceled) {
+				diag.step("request_failed")
+				diag.conn(uid, r.Host, "request "+safePath(r.URL.Path)+" failed: "+shortErr(err))
 				w.WriteHeader(http.StatusBadGateway)
 			}
 		},
@@ -785,6 +798,7 @@ func (h *pageProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	host := hostOnly(r.Host)
 	if !h.plain && host != h.sni {
 		// A connection is for one site: the browser opens another for this one.
+		diag.step("other_site_on_connection")
 		w.WriteHeader(http.StatusMisdirectedRequest)
 		return
 	}

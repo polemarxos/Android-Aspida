@@ -130,9 +130,11 @@ type flow struct {
 	blocked  int // a fixed block (QUIC, SNI); 0 if none
 	fwLogged bool
 	closing  atomic.Bool
-	tunnel   bool // sent through WireGuard (else straight to the network)
-	filter   bool // HTTPS filtering: ends in Aspida, which opens its own connection
-	logged   bool // the connection is in the log (TCP to 443 is logged once its server name is known)
+	tunnel   bool         // sent through WireGuard (else straight to the network)
+	filter   bool         // HTTPS filtering: ends in Aspida, which opens its own connection
+	logged   bool         // the connection is in the log (TCP to 443 is logged once its server name is known)
+	appData  atomic.Int64 // filtered connections: bytes the app sent (for the debug log)
+	appSNI   atomic.Value // filtered connections: server name seen in the app's ClientHello
 
 	// The TLS ClientHello is collected over up to a few segments: modern browsers send one
 	// larger than a packet, and the server name may be in the second part.
@@ -551,6 +553,9 @@ func (e *Engine) outbound(pkt []byte) {
 		f.sniDone = done
 		if sni != "" {
 			e.rememberName(p.dst, sni)
+			if f.filter {
+				f.appSNI.Store(sni)
+			}
 			o := opts.Load()
 			act := ActAllowed
 			if o.AdBlock && o.SNI && blocklist.Load().Blocked(sni) {
@@ -616,6 +621,9 @@ func (e *Engine) outbound(pkt []byte) {
 	}
 	if p.proto == protoTCP && p.tcpFlags&(tcpFIN|tcpRST) != 0 {
 		f.closing.Store(true)
+	}
+	if f.filter {
+		f.appData.Add(int64(len(p.payload)))
 	}
 	Log.bytes(f.uid, len(pkt), 0)
 	// Filtered HTTPS ends in Aspida's own network stack, which then connects (directly or

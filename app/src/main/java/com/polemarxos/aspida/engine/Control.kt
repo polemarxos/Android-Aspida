@@ -21,7 +21,6 @@ object Control {
             .put("dns", JSONArray(Store.upstreamDns(tunnel)))
             .put("blockDoh", Store.blockDoh)
             .put("https", Store.httpsFilter && HttpsFilter.ready)
-            .put("http", Store.httpFilter)
             .put("browsers", JSONArray(HttpsFilter.browserIds))
             .put("tunAddrs", JSONArray(tunnel?.addresses ?: emptyList<String>()))
         Native.setOptions(o.toString())

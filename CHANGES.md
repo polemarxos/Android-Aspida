@@ -2,11 +2,11 @@
 
 ## 1.5.4
 - **Open Settings** tries to open the certificate screen itself. If the phone closes a screen right away, Aspida opens the next one, ending at the security settings.
-- **HTTP filtering (new, on):** ads inside http:// pages are removed too. Nothing to set up, no certificate needed.
 - **HTTPS filtering has its own switch now** (on). Turn it off if you don't want to install the certificate: the steps and the Home hint go away. Once the certificate is installed, filtering starts by itself.
 - Fixed: WebSockets (live chats, notifications on sites) in filtered pages could stop.
 - Firefox: a browser is set aside only when it refuses the certificate on several sites and accepted it on none; one site refusing (or an older refusal) no longer stops filtering for the whole browser. "Try again" button on the warning. Firefox is also told not to switch on its own DNS when "Stop apps' own DNS" is on.
-- Debug log: shows step by step what happens to filtered browser connections.
+- Now on by default (unless you turned them off yourself): AdGuard Tracking Protection (blocks error trackers like Sentry and Bugsnag) and AdGuard Cookie Notices (cookie pop-ups).
+- Debug log: shows step by step what happens to filtered browser connections, with the last 40 one by one.
 
 ## 1.5.3
 - Fixed: "Open Settings" did nothing on some phones. It opens the security settings again, and the card shows the exact way from there (in Greek on Greek phones): More security settings → Encryption & credentials → Install a certificate → CA certificate.

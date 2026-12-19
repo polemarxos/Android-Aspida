@@ -77,14 +77,6 @@ fun HttpsFilterCard(enabled: Boolean) {
             }
         }
         SwitchRow(
-            "HTTP filtering",
-            "Pages that start with http://. Nothing to set up.",
-            Store.httpFilter, enabled = enabled && !working,
-        ) { on ->
-            Store.httpFilter = on
-            applyPages()
-        }
-        SwitchRow(
             "HTTPS filtering",
             when {
                 !Store.httpsFilter -> "Off: ads inside most sites stay"

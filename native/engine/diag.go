@@ -73,6 +73,16 @@ type diagStats struct {
 	steps    map[string]int64
 	stepApps map[int]int64 // connections handed to filtering, by app
 	stepErr  string
+	conns    []string // the last filtered browser connections and how each went
+}
+
+func (d *diagStats) conn(uid int, host, what string) {
+	d.stepMu.Lock()
+	d.conns = append(d.conns, time.Now().UTC().Format("15:04:05")+" "+strconv.Itoa(uid%100000)+" "+safeHost(host)+": "+what)
+	if len(d.conns) > 40 {
+		d.conns = d.conns[len(d.conns)-40:]
+	}
+	d.stepMu.Unlock()
 }
 
 func (d *diagStats) step(name string) {
@@ -110,7 +120,7 @@ func (d *diagStats) stepReport() map[string]any {
 	for k, v := range d.stepApps {
 		apps[strconv.Itoa(k)] = v
 	}
-	return map[string]any{"steps": st, "by_app": apps, "last_error": d.stepErr}
+	return map[string]any{"steps": st, "by_app": apps, "last_error": d.stepErr, "last_connections": append([]string(nil), d.conns...)}
 }
 
 var diag = newDiag()

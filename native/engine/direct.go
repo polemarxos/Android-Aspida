@@ -136,7 +136,7 @@ func (d *directSink) handleTCP(r *tcp.ForwarderRequest) {
 		if dst.Port() == httpPort {
 			go d.e.safely(func() { d.e.handleHTTP(conn, dst, f.uid, f.tunnel) })
 		} else {
-			go d.e.safely(func() { d.e.handleHTTPS(conn, dst, f.uid, f.tunnel) })
+			go d.e.safely(func() { d.e.handleHTTPS(conn, dst, f.uid, f.tunnel, f) })
 		}
 		return
 	}

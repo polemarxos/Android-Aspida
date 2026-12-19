@@ -48,7 +48,7 @@ object Blocklists {
         BlockList("easyprivacy", "EasyPrivacy", "Trackers and analytics",
             ListCategory.TRACKERS, true, url = "https://easylist.to/easylist/easyprivacy.txt"),
         BlockList("ag-tracking", "AdGuard Tracking Protection", "More trackers (big list)",
-            ListCategory.TRACKERS, false, url = "https://filters.adtidy.org/android/filters/3.txt"),
+            ListCategory.TRACKERS, true, url = "https://filters.adtidy.org/android/filters/3.txt"),
 
         BlockList("social-widgets", "Share buttons", "Share buttons and embedded posts. Also stops \"Log in with Facebook\" on websites.",
             ListCategory.SOCIAL, false, asset = "social-widgets.txt"),
@@ -58,7 +58,7 @@ object Blocklists {
             ListCategory.SOCIAL, false, url = "https://easylist.to/easylist/fanboy-social.txt"),
 
         BlockList("ag-cookies", "AdGuard Cookie Notices", "Cookie pop-ups",
-            ListCategory.ANNOYANCES, false, url = "https://filters.adtidy.org/android/filters/18.txt"),
+            ListCategory.ANNOYANCES, true, url = "https://filters.adtidy.org/android/filters/18.txt"),
         BlockList("fanboy-cookie", "EasyList Cookie List", "Cookie pop-ups",
             ListCategory.ANNOYANCES, false, url = "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt"),
         BlockList("ag-popups", "AdGuard Popups", "Pop-up ads",
@@ -132,7 +132,7 @@ object Blocklists {
             .put("block", JSONArray(Store.blockedDomains))
             .put("allow", JSONArray(Store.allowedDomains))
             // The rules for inside pages only when page filtering can work (they take memory).
-            .put("pages", Store.httpFilter || (Store.httpsFilter && HttpsFilter.certInstalled(ctx)))
+            .put("pages", Store.httpsFilter && HttpsFilter.certInstalled(ctx))
         _total.value = Native.loadBlocklist(js.toString()).coerceAtLeast(0)
         // Counts for the lists that come with the app.
         for (l in all) if (l.asset != null && Store.listInfo(l.id).second == 0 && file(ctx, l.id).exists()) {
