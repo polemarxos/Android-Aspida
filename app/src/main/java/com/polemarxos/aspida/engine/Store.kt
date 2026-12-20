@@ -74,10 +74,16 @@ object Store {
     /** Off, always, or automatic (on untrusted Wi-Fi and, if chosen, on mobile data). */
     var tunnelMode: TunnelMode
         get() = sp.getString("tunnelMode", null)?.let { runCatching { TunnelMode.valueOf(it) }.getOrNull() }
-            ?: if (bool("useTunnel", false)) TunnelMode.ALWAYS else TunnelMode.OFF // settings from 1.1 and older
+            // Not chosen yet: Always once there is a WireGuard server (settings from 1.1 and older: useTunnel).
+            ?: if (bool("useTunnel", false) || configNames().isNotEmpty()) TunnelMode.ALWAYS else TunnelMode.OFF
         set(v) {
             p.edit().putString("tunnelMode", v.name).apply(); changed()
         }
+
+    /** Back to the default (Always once a server is added). */
+    fun resetTunnelMode() {
+        p.edit().remove("tunnelMode").apply(); changed()
+    }
 
     /** The tunnel is wanted at all (always or automatically). */
     val tunnelEnabled get() = tunnelMode != TunnelMode.OFF

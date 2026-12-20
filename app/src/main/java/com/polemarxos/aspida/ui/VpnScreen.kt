@@ -195,7 +195,7 @@ fun VpnScreen(activity: VpnHost) {
                 when (mode) {
                     TunnelMode.OFF -> "The tunnel is not used."
                     TunnelMode.ALWAYS -> "On every network."
-                    TunnelMode.AUTO -> "On Wi-Fi you don't trust" + if (Store.autoOnMobile) " and on mobile data." else "."
+                    TunnelMode.AUTO -> "It will go on for Wi-Fi you don't trust" + if (Store.autoOnMobile) " and for mobile data." else "."
                 },
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -434,7 +434,7 @@ fun VpnScreen(activity: VpnHost) {
                 TextButton(onClick = {
                     val wasActive = Store.activeConfig == n
                     Store.deleteConfig(n)
-                    if (Store.configNames().isEmpty()) Store.tunnelMode = TunnelMode.OFF
+                    if (Store.configNames().isEmpty()) Store.resetTunnelMode() // the next server added starts on Always
                     deleting = null
                     if (wasActive) tunnelChanged()
                 }) { Text("Delete") }

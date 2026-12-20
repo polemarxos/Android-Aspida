@@ -1,9 +1,11 @@
 # Changes
 
-## 1.5.7
+## 1.5.8
 - **Local Network Protection** (Home, on by default): local devices (TV, printer, NAS) go through the tunnel and can't be reached, except on Wi-Fi you trust. Off: local devices can be reached on every network. Your internet always stays in WireGuard; only the fixed home-network address ranges are opened (never what a Wi-Fi claims is local), and the VPN's own DNS and networks always stay in the tunnel.
 - Aspida reads the Wi-Fi name also when you open the app (Android hides it from background apps unless Location is "Allow all the time"); Home asks for "Allow all the time" when trusted Wi-Fi needs it.
 - **Trusted networks** button under it opens the new "Trusted Wi-Fi" card on the VPN tab (also used by the Auto tunnel mode).
+- Clearer text for the Auto tunnel mode.
+- New installs: "Use the tunnel" starts on Always once you add a WireGuard server (your current choice is kept).
 - The power button is animated: it glows and spins while starting, sends out a wave when protection turns on, and fades back to grey when it turns off.
 
 ## 1.5.6
