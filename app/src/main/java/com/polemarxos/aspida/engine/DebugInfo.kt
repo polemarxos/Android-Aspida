@@ -39,6 +39,7 @@ object DebugInfo {
         val hs = HttpsFilter.state.value
         appendLine("Settings screen opened for the certificate: ${HttpsFilter.lastScreen ?: "-"}")
         appendLine("certificates: ${HttpsFilter.certReport(ctx)}, installed check now: ${HttpsFilter.certInstalled(ctx)}")
+        appendLine("Local Network Protection: ${Store.localProtection}, trusted Wi-Fi: ${Store.trustedWifi.size}, local devices open now: ${AspidaVpnService.localOpen}")
         appendLine("HTTPS filtering: ${Store.httpsFilter}, certificate installed: ${hs.installed}, browsers: ${hs.browsers.joinToString { it.label }}" +
             (if (hs.untrusted.isNotEmpty()) ", not trusted by: ${hs.untrusted.joinToString()}" else "") +
             ", own sites never filtered: ${Store.httpsExcluded.size}")

@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -98,7 +99,7 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
         }
         if (checkUpdates) UpdateAllDialog { checkUpdates = false }
 
-        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             PowerShield(on = on, busy = busy) {
                 if (on || busy) Control.stop(ctx) else onStart()
             }
@@ -176,6 +177,12 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
                 "Also in encrypted connections",
                 Store.sniBlock, enabled = Store.adBlock,
             ) { Store.sniBlock = it; Control.applyOptions() }
+            SwitchRow(
+                "Local Network Protection",
+                if (Store.localProtection) "Local devices may not be reachable" else "Local devices reachable on trusted Wi-Fi",
+                Store.localProtection,
+            ) { Store.localProtection = it; Control.restartIfRunning(ctx) }
+            TextButton(onClick = { Nav.showTrusted = true; onTab(Tab.VPN) }) { Text("Trusted networks") }
         }
 
         // Tiles in a row keep the same height when a label needs two lines.
@@ -210,31 +217,67 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
 
 @Composable
 private fun PowerShield(on: Boolean, busy: Boolean, onClick: () -> Unit) {
-    val pulse = rememberInfiniteTransition(label = "pulse")
-    val scale by pulse.animateFloat(
-        1f, if (busy) 1.06f else 1f,
-        infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "scale",
+    // 0 = off, 1 = on: colours slide between the two instead of jumping.
+    val t by androidx.compose.animation.core.animateFloatAsState(
+        if (on) 1f else 0f, tween(700, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "onOff",
     )
-    val ring = if (on) Brush.linearGradient(listOf(Color(0xFFF5C76A), Color(0xFFB07A26)))
-    else Brush.linearGradient(listOf(Color(0xFF66748A), Color(0xFF3A4658)))
-    val field = if (on) Brush.radialGradient(listOf(Color(0xFF3478BF), Color(0xFF12345F)))
-    else Brush.radialGradient(listOf(Color(0xFF2A3546), Color(0xFF182230)))
-    Box(
-        Modifier.size(190.dp).scale(scale).clip(CircleShape).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val r = size.minDimension / 2
-            drawCircle(ring, r)
-            drawCircle(Color(0xFF2A1A06), r * 0.84f)
-            drawCircle(field, r * 0.80f, center = Offset(size.width / 2, size.height / 2))
-            drawCircle(Color.White.copy(alpha = 0.25f), r * 0.97f, style = Stroke(width = r * 0.02f))
+    val loop = rememberInfiniteTransition(label = "loop")
+    // While starting: the ring breathes and a gold arc runs round it.
+    val breathe by loop.animateFloat(1f, if (busy) 1.05f else 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "breathe")
+    val spin by loop.animateFloat(0f, 360f, infiniteRepeatable(tween(1100, easing = androidx.compose.animation.core.LinearEasing)), label = "spin")
+    // Turned on: one wave goes out from the button.
+    val wave = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(on) {
+        if (on) {
+            wave.snapTo(0f)
+            wave.animateTo(1f, tween(1000, easing = androidx.compose.animation.core.FastOutSlowInEasing))
         }
-        Icon(
-            Icons.Default.PowerSettingsNew, if (on) "Turn off" else "Turn on",
-            Modifier.size(72.dp),
-            tint = if (on) Color(0xFFFFE08A) else Color(0xFF8E9AAD),
-        )
+    }
+    // A small press-in when tapped.
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by press.collectIsPressedAsState()
+    val pressScale by androidx.compose.animation.core.animateFloatAsState(if (pressed) 0.93f else 1f, tween(120), label = "press")
+
+    fun mix(a: Color, b: Color) = androidx.compose.ui.graphics.lerp(a, b, t)
+    val ring = Brush.linearGradient(listOf(mix(Color(0xFF66748A), Color(0xFFF5C76A)), mix(Color(0xFF3A4658), Color(0xFFB07A26))))
+    val field = Brush.radialGradient(listOf(mix(Color(0xFF2A3546), Color(0xFF3478BF)), mix(Color(0xFF182230), Color(0xFF12345F))))
+    val gold = Color(0xFFF5C76A)
+    Box(Modifier.size(240.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val r = 95.dp.toPx()
+            if (wave.value < 1f) {
+                drawCircle(gold.copy(alpha = 0.45f * (1f - wave.value)), r * (1f + 0.25f * wave.value), style = Stroke(width = 6.dp.toPx() * (1f - wave.value) + 1f))
+            }
+            if (busy) {
+                drawCircle(gold.copy(alpha = 0.18f), r * 1.08f * breathe)
+            }
+        }
+        Box(
+            Modifier.size(190.dp).scale(breathe * pressScale).clip(CircleShape)
+                .clickable(interactionSource = press, indication = null, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val r = size.minDimension / 2
+                drawCircle(ring, r)
+                drawCircle(Color(0xFF2A1A06), r * 0.84f)
+                drawCircle(field, r * 0.80f, center = Offset(size.width / 2, size.height / 2))
+                drawCircle(Color.White.copy(alpha = 0.25f), r * 0.97f, style = Stroke(width = r * 0.02f))
+                if (busy) {
+                    val w = r * 0.08f
+                    drawArc(
+                        Color(0xFFFFE08A), spin, 80f, false,
+                        topLeft = Offset(w / 2, w / 2), size = androidx.compose.ui.geometry.Size(size.width - w, size.height - w),
+                        style = Stroke(width = w, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+                    )
+                }
+            }
+            Icon(
+                Icons.Default.PowerSettingsNew, if (on) "Turn off" else "Turn on",
+                Modifier.size(72.dp).scale(1f + 0.08f * (1f - wave.value) * t),
+                tint = mix(Color(0xFF8E9AAD), Color(0xFFFFE08A)),
+            )
+        }
     }
 }
 

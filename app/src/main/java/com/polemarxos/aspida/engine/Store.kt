@@ -87,7 +87,12 @@ object Store {
         get() = bool("autoMobile", true)
         set(v) = setBool("autoMobile", v)
 
-    /** Automatic mode: Wi-Fi networks (names) where the tunnel is not needed. */
+    /** Trusted Wi-Fi (names): the automatic tunnel mode skips the tunnel there; Local Network Protection can open local devices there. */
+    /** Local Network Protection: local devices go through the tunnel too. Off: reachable on trusted Wi-Fi. */
+    var localProtection: Boolean
+        get() = bool("localProtection", true)
+        set(v) = setBool("localProtection", v)
+
     var trustedWifi: List<String>
         get() = lines("trustedWifi")
         set(v) = setLines("trustedWifi", v)

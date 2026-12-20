@@ -1,5 +1,10 @@
 # Changes
 
+## 1.5.7
+- **Local Network Protection** (Home, on by default): local devices go through the tunnel too. Turn it off to reach your TV, printer or NAS (casting, printing) on Wi-Fi networks you trust; your internet still goes through WireGuard. Only the fixed home-network address ranges are opened (never what a Wi-Fi claims is local), and the VPN's own DNS and networks always stay in the tunnel.
+- **Trusted networks** button under it opens the new "Trusted Wi-Fi" card on the VPN tab (also used by the Auto tunnel mode).
+- The power button is animated: it glows and spins while starting, sends out a wave when protection turns on, and fades back to grey when it turns off.
+
 ## 1.5.6
 - Fixed: when the network changed twice quickly (for example Wi-Fi off and mobile data coming up), Aspida could turn itself off with the error "… was cancelled". The restart now always finishes, and the newer network is checked right after.
 

@@ -157,3 +157,44 @@ class CoreTests {
         assertEquals("Aspida.apk", Versions.pickApk(assets, listOf("x86"))!!.name)
     }
 }
+
+class LocalRoutesTest {
+    private fun inside(routes: List<com.polemarxos.aspida.engine.LocalRoutes.Prefix>, ip: String): Boolean {
+        val a = java.math.BigInteger(1, java.net.InetAddress.getByName(ip).address)
+        val bits = java.net.InetAddress.getByName(ip).address.size * 8
+        return routes.any { p ->
+            p.address.address.size * 8 == bits &&
+                java.math.BigInteger(1, p.address.address).shiftRight(bits - p.length) == a.shiftRight(bits - p.length)
+        }
+    }
+
+    @org.junit.Test
+    fun privateRangesLeftOutEverythingElseIn() {
+        val v4 = com.polemarxos.aspida.engine.LocalRoutes.allExcept(false, com.polemarxos.aspida.engine.LocalRoutes.localV4)
+        for (ip in listOf("192.168.1.50", "10.252.0.1", "172.20.1.1", "169.254.3.3", "224.0.0.251", "239.255.255.250")) {
+            org.junit.Assert.assertFalse(ip, inside(v4, ip))
+        }
+        for (ip in listOf("8.8.8.8", "1.1.1.1", "172.32.0.1", "11.0.0.1", "192.169.0.1", "149.102.246.210", "100.64.0.1")) {
+            org.junit.Assert.assertTrue(ip, inside(v4, ip))
+        }
+        val v6 = com.polemarxos.aspida.engine.LocalRoutes.allExcept(true, com.polemarxos.aspida.engine.LocalRoutes.localV6)
+        org.junit.Assert.assertFalse(inside(v6, "fd00:6968::1"))
+        org.junit.Assert.assertFalse(inside(v6, "fe80::1"))
+        org.junit.Assert.assertFalse(inside(v6, "ff02::fb"))
+        org.junit.Assert.assertTrue(inside(v6, "2a00:1450:4025::5f"))
+        println("routes: v4 ${v4.size}, v6 ${v6.size}")
+        org.junit.Assert.assertTrue(v4.size < 60 && v6.size < 60)
+    }
+
+    @org.junit.Test
+    fun tunnelOwnAddressesStayInside() {
+        val wg = com.polemarxos.aspida.engine.WgConfig(
+            ByteArray(32), listOf("10.252.29.157/32", "fd00:6968:6564:abba::afc:1d9d/128"),
+            listOf("10.252.0.1", "fd00:6968:6564:abba::1"), null, null,
+            listOf(com.polemarxos.aspida.engine.WgConfig.Peer(ByteArray(32), null, "x:1", listOf("0.0.0.0/0", "::/0", "192.168.50.0/24"), null)),
+        )
+        val keep = com.polemarxos.aspida.engine.LocalRoutes.keepInTunnel(wg).map { it.toString() }
+        org.junit.Assert.assertTrue(keep.toString(), "10.252.0.1/32" in keep && "192.168.50.0/24" in keep && "10.252.29.157/32" in keep)
+        org.junit.Assert.assertFalse(keep.toString(), keep.any { it.endsWith("/0") })
+    }
+}

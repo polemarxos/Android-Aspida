@@ -28,6 +28,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.polemarxos.aspida.MainActivity
 
+/** One-shot requests between screens. */
+object Nav {
+    /** Home's "Trusted networks" button: the VPN tab scrolls to the trusted Wi-Fi card. */
+    var showTrusted by mutableStateOf(false)
+}
+
 enum class Tab(val label: String, val icon: ImageVector) {
     HOME("Home", Icons.Default.Shield),
     APPS("Apps", Icons.Default.Apps),

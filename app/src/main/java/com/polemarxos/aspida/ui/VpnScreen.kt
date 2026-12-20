@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -118,6 +119,7 @@ private fun hasLocation(ctx: Context) =
 private fun hasBackgroundLocation(ctx: Context) =
     ctx.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun VpnScreen(activity: VpnHost) {
     val ctx = LocalContext.current
@@ -198,6 +200,25 @@ fun VpnScreen(activity: VpnHost) {
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (mode == TunnelMode.AUTO) AutoSettings()
+        }
+
+        // ---- trusted Wi-Fi (automatic mode and Local Network Protection) ----
+        val trustedView = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+        LaunchedEffect(Nav.showTrusted) {
+            if (Nav.showTrusted) {
+                delay(300)
+                trustedView.bringIntoView()
+                Nav.showTrusted = false
+            }
+        }
+        Box(Modifier.bringIntoViewRequester(trustedView)) {
+            SectionCard("Trusted Wi-Fi") {
+                Text(
+                    "Auto mode skips the tunnel here. With Local Network Protection off, your TV, printer and other local devices work here.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TrustedWifi()
+            }
         }
 
         // ---- servers ----
@@ -497,6 +518,16 @@ private fun StatusCard(state: VpnState, hasServers: Boolean, onConnect: () -> Un
 @Composable
 private fun AutoSettings() {
     val ctx = LocalContext.current
+    SwitchRow("Use on mobile data", null, Store.autoOnMobile) {
+        Store.autoOnMobile = it
+        Control.applyOptions()
+        Control.restartIfRunning(ctx)
+    }
+}
+
+@Composable
+private fun TrustedWifi() {
+    val ctx = LocalContext.current
     var granted by remember { mutableStateOf(hasLocation(ctx)) }
     var ssid by remember { mutableStateOf(if (granted) currentSsid(ctx) else null) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -509,12 +540,6 @@ private fun AutoSettings() {
             delay(3000)
         }
     }
-    SwitchRow("Use on mobile data", null, Store.autoOnMobile) {
-        Store.autoOnMobile = it
-        Control.applyOptions()
-        Control.restartIfRunning(ctx)
-    }
-    Text("Trusted Wi-Fi networks", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     if (!granted) {
         Text(
             "Android needs the location permission to tell Aspida the Wi-Fi name. Your location is not used.",

@@ -72,6 +72,8 @@ class AspidaVpnService : VpnService() {
         @Volatile var debugNetworkRestarts = 0
         @Volatile var debugLastStart = 0L
         @Volatile var debugMtu = 0
+        /** Local devices are reachable now (Local Network Protection off, trusted Wi-Fi). */
+        @Volatile var localOpen = false
         @Volatile var debugIpv6 = false
         @Volatile var debugNetworkIpv6 = false
         @Volatile var debugCallbackNetwork = "-"
@@ -157,8 +159,19 @@ class AspidaVpnService : VpnService() {
             }
             b.setMtu(mtu)
             // Everything comes in; what may not pass is dropped (with a tunnel: that is the kill switch).
-            b.addRoute("0.0.0.0", 0)
-            b.addRoute("::", 0)
+            // Local Network Protection off on trusted Wi-Fi: home-network addresses stay outside,
+            // except the tunnel's own (its DNS, its networks).
+            localOpen = tunnel != null && !Store.localProtection && Tunnel.onWifi && Tunnel.ssid != null && Tunnel.ssid in Store.trustedWifi
+            if (localOpen && tunnel != null) {
+                for (p in LocalRoutes.allExcept(false, LocalRoutes.localV4) + LocalRoutes.allExcept(true, LocalRoutes.localV6)) {
+                    b.addRoute(p.address, p.length)
+                }
+                for (p in LocalRoutes.keepInTunnel(tunnel)) b.addRoute(p.address, p.length)
+                b.addRoute("10.111.222.3", 32) // Aspida's own DNS
+            } else {
+                b.addRoute("0.0.0.0", 0)
+                b.addRoute("::", 0)
+            }
             b.addDnsServer("10.111.222.3")
             // Aspida's own connections (WireGuard, list downloads) go straight to the network.
             b.addDisallowedApplication(packageName)
