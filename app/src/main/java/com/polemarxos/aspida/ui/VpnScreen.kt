@@ -113,10 +113,10 @@ interface VpnHost {
 fun currentSsid(ctx: Context): String? =
     runCatching { Tunnel.cleanSsid(ctx.applicationContext.getSystemService(WifiManager::class.java).connectionInfo?.ssid) }.getOrNull()
 
-private fun hasLocation(ctx: Context) =
+fun hasLocation(ctx: Context) =
     ctx.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-private fun hasBackgroundLocation(ctx: Context) =
+fun hasBackgroundLocation(ctx: Context) =
     ctx.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)

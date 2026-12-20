@@ -72,6 +72,7 @@ import com.polemarxos.aspida.engine.LogStore
 import com.polemarxos.aspida.engine.StatsStore
 import com.polemarxos.aspida.engine.Store
 import com.polemarxos.aspida.engine.TunnelMode
+import com.polemarxos.aspida.engine.Tunnel
 import com.polemarxos.aspida.engine.VpnState
 
 @Composable
@@ -181,7 +182,24 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
                 "Local Network Protection",
                 if (Store.localProtection) "Local devices may not be reachable" else "Local devices reachable on trusted Wi-Fi",
                 Store.localProtection,
-            ) { Store.localProtection = it; Control.restartIfRunning(ctx) }
+            ) {
+                Store.localProtection = it
+                currentSsid(ctx)?.let { name -> Tunnel.ssid = name }
+                Control.restartIfRunning(ctx)
+            }
+            if (!Store.localProtection && Tunnel.onWifi && !hasBackgroundLocation(ctx)) {
+                // Aspida works in the background, where Android hides the Wi-Fi name without this.
+                Text(
+                    "To know your trusted Wi-Fi in the background, Aspida needs Location set to \"Allow all the time\". Your location is not used.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                )
+                TextButton(onClick = {
+                    ctx.startActivity(
+                        android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${ctx.packageName}"))
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }) { Text("Open app permissions") }
+            }
             TextButton(onClick = { Nav.showTrusted = true; onTab(Tab.VPN) }) { Text("Trusted networks") }
         }
 

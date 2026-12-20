@@ -29,6 +29,22 @@ object Tunnel {
         }
     }
 
+    /** Local Network Protection is off and this Wi-Fi is trusted: local devices may skip the tunnel. */
+    fun localWanted(): Boolean =
+        !Store.localProtection && onWifi && ssid != null && ssid in Store.trustedWifi
+
+    /**
+     * Aspida's screen is open: Android shows the Wi-Fi name to apps in front even without the
+     * "all the time" location permission. If the name tells something new about local devices,
+     * the VPN is rebuilt.
+     */
+    fun refreshFromScreen(ctx: android.content.Context, name: String?) {
+        if (Store.localProtection || !onWifi || name == null) return
+        if (name != ssid) ssid = name
+        val tunnelOn = (AspidaVpnService.state.value as? VpnState.On)?.tunnel != null
+        if (tunnelOn && localWanted() != AspidaVpnService.localOpen) Control.restartIfRunning(ctx)
+    }
+
     /** Why the tunnel is off now (for the VPN screen), or null when it's wanted. */
     fun reasonOff(): String? = when {
         Store.configNames().isEmpty() -> "No server yet: add one below"

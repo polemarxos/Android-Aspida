@@ -161,7 +161,7 @@ class AspidaVpnService : VpnService() {
             // Everything comes in; what may not pass is dropped (with a tunnel: that is the kill switch).
             // Local Network Protection off on trusted Wi-Fi: home-network addresses stay outside,
             // except the tunnel's own (its DNS, its networks).
-            localOpen = tunnel != null && !Store.localProtection && Tunnel.onWifi && Tunnel.ssid != null && Tunnel.ssid in Store.trustedWifi
+            localOpen = tunnel != null && Tunnel.localWanted()
             if (localOpen && tunnel != null) {
                 for (p in LocalRoutes.allExcept(false, LocalRoutes.localV4) + LocalRoutes.allExcept(true, LocalRoutes.localV6)) {
                     b.addRoute(p.address, p.length)

@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity(), VpnHost {
         super.onStart()
         LogStore.uiVisible = true
         App.scope.launch { LogStore.poll() }
+        com.polemarxos.aspida.engine.Tunnel.refreshFromScreen(this, com.polemarxos.aspida.ui.currentSsid(this))
     }
 
     override fun onStop() {
