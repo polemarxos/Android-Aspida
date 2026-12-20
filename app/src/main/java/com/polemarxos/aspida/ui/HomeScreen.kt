@@ -180,14 +180,14 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
             ) { Store.sniBlock = it; Control.applyOptions() }
             SwitchRow(
                 "Local Network Protection",
-                if (Store.localProtection) "Local devices may not be reachable" else "Local devices reachable on trusted Wi-Fi",
+                if (Store.localProtection) "Local devices reachable only on trusted Wi-Fi" else "Local devices reachable on every network",
                 Store.localProtection,
             ) {
                 Store.localProtection = it
                 currentSsid(ctx)?.let { name -> Tunnel.ssid = name }
                 Control.restartIfRunning(ctx)
             }
-            if (!Store.localProtection && Tunnel.onWifi && !hasBackgroundLocation(ctx)) {
+            if (Store.localProtection && Store.trustedWifi.isNotEmpty() && Tunnel.onWifi && !hasBackgroundLocation(ctx)) {
                 // Aspida works in the background, where Android hides the Wi-Fi name without this.
                 Text(
                     "To know your trusted Wi-Fi in the background, Aspida needs Location set to \"Allow all the time\". Your location is not used.",

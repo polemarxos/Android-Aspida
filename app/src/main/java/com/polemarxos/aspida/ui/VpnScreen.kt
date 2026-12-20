@@ -214,7 +214,7 @@ fun VpnScreen(activity: VpnHost) {
         Box(Modifier.bringIntoViewRequester(trustedView)) {
             SectionCard("Trusted Wi-Fi") {
                 Text(
-                    "Auto mode skips the tunnel here. With Local Network Protection off, your TV, printer and other local devices work here.",
+                    "Auto mode skips the tunnel here. Your TV, printer and other local devices work here even with Local Network Protection on.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 TrustedWifi()
