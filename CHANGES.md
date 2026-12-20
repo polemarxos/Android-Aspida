@@ -1,5 +1,8 @@
 # Changes
 
+## 1.5.6
+- Fixed: when the network changed twice quickly (for example Wi-Fi off and mobile data coming up), Aspida could turn itself off with the error "… was cancelled". The restart now always finishes, and the newer network is checked right after.
+
 ## 1.5.5
 - Same as 1.5.4, with a new version number so phones that had a 1.5.4 test build get it as an update.
 

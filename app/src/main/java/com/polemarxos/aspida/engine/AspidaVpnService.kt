@@ -30,6 +30,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -188,6 +190,10 @@ class AspidaVpnService : VpnService() {
             watchPackages()
             startPolling()
             scope.launch { Blocklists.refreshIfOld(this@AspidaVpnService) }
+        } catch (e: CancellationException) {
+            // Aspida is being closed: not an error to show.
+            if (_state.value is VpnState.Starting) _state.value = VpnState.Off
+            throw e
         } catch (e: Exception) {
             _state.value = VpnState.Failed(e.message ?: e.javaClass.simpleName)
             stopEngine()
@@ -335,7 +341,9 @@ class AspidaVpnService : VpnService() {
         checkJob?.cancel()
         checkJob = scope.launch {
             delay(1500)
-            startLock.withLock { checkNetwork() }
+            // Once a check (and maybe a restart) has begun, a newer network event doesn't stop it
+            // half way: that left Aspida off with "… was cancelled". The newer check runs after it.
+            withContext(NonCancellable) { startLock.withLock { checkNetwork() } }
         }
     }
 
