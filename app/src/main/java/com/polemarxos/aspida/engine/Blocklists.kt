@@ -42,6 +42,8 @@ object Blocklists {
             ListCategory.ADS, true, url = "https://filters.adtidy.org/android/filters/11.txt"),
         BlockList("easylist", "EasyList", "Popular ad list",
             ListCategory.ADS, true, url = "https://easylist.to/easylist/easylist.txt"),
+        BlockList("ubo-filters", "uBlock filters", "uBlock Origin's own ad list",
+            ListCategory.ADS, true, url = "https://ublockorigin.github.io/uAssets/filters/filters.txt"),
 
         BlockList("easyprivacy", "EasyPrivacy", "Trackers and analytics",
             ListCategory.TRACKERS, true, url = "https://easylist.to/easylist/easyprivacy.txt"),
