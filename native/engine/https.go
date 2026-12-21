@@ -904,7 +904,7 @@ func (h *pageProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 const blockedPage = `<!doctype html><meta name="viewport" content="width=device-width"><title>Blocked</title>
 <body style="font-family:sans-serif;background:#0f1520;color:#e6e9ef;display:flex;align-items:center;justify-content:center;height:90vh;margin:0">
 <div style="text-align:center;padding:24px"><div style="font-size:48px">🛡</div><h2>Aspida blocked this page</h2><p style="color:#9aa4b2">%s is on an ad or tracker list.</p></div>
-<script>if (window.opener) { try { window.close() } catch (e) {} }</script></body>`
+<script>if (window.opener || history.length <= 1 && document.referrer) { try { window.close() } catch (e) {} }</script></body>`
 
 func htmlEscape(s string) string {
 	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
