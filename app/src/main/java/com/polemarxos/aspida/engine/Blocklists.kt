@@ -39,32 +39,44 @@ object Blocklists {
         BlockList("adguard-dns", "AdGuard DNS filter", "Ads and trackers (recommended)",
             ListCategory.ADS, true, url = "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt"),
         BlockList("ag-mobile", "AdGuard Mobile Ads", "Ads in mobile apps and games",
-            ListCategory.ADS, true, url = "https://filters.adtidy.org/android/filters/11.txt"),
+            ListCategory.ADS, true, url = "https://filters.adtidy.org/extension/ublock/filters/11.txt"),
         BlockList("easylist", "EasyList", "Popular ad list",
             ListCategory.ADS, true, url = "https://easylist.to/easylist/easylist.txt"),
+        BlockList("ubo-filters", "uBlock filters", "uBlock Origin's own ad list",
+            ListCategory.ADS, true, url = "https://ublockorigin.github.io/uAssets/filters/filters.txt"),
+        BlockList("ubo-unbreak", "uBlock Unbreak", "Fixes pages that other lists break",
+            ListCategory.ADS, true, url = "https://ublockorigin.github.io/uAssets/filters/unbreak.txt"),
+        BlockList("ubo-quick", "uBlock Quick fixes", "Fast fixes for new ads and broken pages",
+            ListCategory.ADS, true, url = "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt"),
+        BlockList("ubo-badware", "uBlock Badware risks", "Scam and fake download sites",
+            ListCategory.ADS, true, url = "https://ublockorigin.github.io/uAssets/filters/badware.txt"),
         BlockList("ag-base", "AdGuard Base", "More ads",
-            ListCategory.ADS, false, url = "https://filters.adtidy.org/android/filters/2.txt"),
+            ListCategory.ADS, false, url = "https://filters.adtidy.org/extension/ublock/filters/2.txt"),
 
         BlockList("easyprivacy", "EasyPrivacy", "Trackers and analytics",
             ListCategory.TRACKERS, true, url = "https://easylist.to/easylist/easyprivacy.txt"),
         BlockList("ag-tracking", "AdGuard Tracking Protection", "More trackers (big list)",
-            ListCategory.TRACKERS, true, url = "https://filters.adtidy.org/android/filters/3.txt"),
+            ListCategory.TRACKERS, true, url = "https://filters.adtidy.org/extension/ublock/filters/3.txt"),
+        BlockList("ubo-privacy", "uBlock Privacy", "uBlock Origin's own tracker list",
+            ListCategory.TRACKERS, true, url = "https://ublockorigin.github.io/uAssets/filters/privacy.txt"),
 
         BlockList("social-widgets", "Share buttons", "Share buttons and embedded posts. Also stops \"Log in with Facebook\" on websites.",
             ListCategory.SOCIAL, false, asset = "social-widgets.txt"),
         BlockList("ag-social", "AdGuard Social Media", "Social media buttons",
-            ListCategory.SOCIAL, false, url = "https://filters.adtidy.org/android/filters/4.txt"),
+            ListCategory.SOCIAL, false, url = "https://filters.adtidy.org/extension/ublock/filters/4.txt"),
         BlockList("fanboy-social", "EasyList Fanboy's Social", "Social media buttons",
             ListCategory.SOCIAL, false, url = "https://easylist.to/easylist/fanboy-social.txt"),
 
         BlockList("ag-cookies", "AdGuard Cookie Notices", "Cookie pop-ups",
-            ListCategory.ANNOYANCES, true, url = "https://filters.adtidy.org/android/filters/18.txt"),
+            ListCategory.ANNOYANCES, true, url = "https://filters.adtidy.org/extension/ublock/filters/18.txt"),
         BlockList("fanboy-cookie", "EasyList Cookie List", "Cookie pop-ups",
             ListCategory.ANNOYANCES, true, url = "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt"),
+        BlockList("ubo-cookies", "uBlock Cookie Notices", "More cookie pop-ups",
+            ListCategory.ANNOYANCES, true, url = "https://ublockorigin.github.io/uAssets/filters/annoyances-cookies.txt"),
         BlockList("ag-popups", "AdGuard Popups", "Pop-up ads",
-            ListCategory.ANNOYANCES, false, url = "https://filters.adtidy.org/android/filters/19.txt"),
+            ListCategory.ANNOYANCES, false, url = "https://filters.adtidy.org/extension/ublock/filters/19.txt"),
         BlockList("ag-appbanners", "AdGuard Mobile App Banners", "\"Get our app\" banners",
-            ListCategory.ANNOYANCES, false, url = "https://filters.adtidy.org/android/filters/20.txt"),
+            ListCategory.ANNOYANCES, false, url = "https://filters.adtidy.org/extension/ublock/filters/20.txt"),
         BlockList("fanboy-annoy", "EasyList Fanboy's Annoyance", "Pop-ups, newsletters and chat boxes",
             ListCategory.ANNOYANCES, false, url = "https://secure.fanboy.co.nz/fanboy-annoyance.txt"),
     )
@@ -147,7 +159,8 @@ object Blocklists {
             val have = file(ctx, list.id).exists()
             val req = Request.Builder().url(url).header("User-Agent", "Aspida-Android").apply {
                 // Ask only for a newer copy: an unchanged list is neither downloaded nor written again.
-                if (have) {
+                // Only for a copy from the same address (a list that moved is downloaded again).
+                if (have && Store.listUrl(list.id) == url) {
                     Store.listTag(list.id).first.takeIf { it.isNotEmpty() }?.let { header("If-None-Match", it) }
                     Store.listTag(list.id).second.takeIf { it.isNotEmpty() }?.let { header("If-Modified-Since", it) }
                 }
@@ -169,12 +182,16 @@ object Blocklists {
                 part.renameTo(file(ctx, list.id))
                 Store.setListInfo(list.id, System.currentTimeMillis(), count.coerceAtLeast(0))
                 Store.setListTag(list.id, resp.header("ETag") ?: "", resp.header("Last-Modified") ?: "")
+                Store.setListUrl(list.id, url)
             }
             null
         } catch (e: Exception) {
             "${list.name}: ${e.message ?: e.javaClass.simpleName}"
         }
     }
+
+    /** Never downloaded, or downloaded from an address the list no longer uses. */
+    private fun missing(ctx: Context, l: BlockList) = !file(ctx, l.id).exists() || Store.listUrl(l.id) != l.url
 
     /** Downloads the enabled lists ([onlyMissing]: only those never downloaded) and applies them. */
     suspend fun updateAll(ctx: Context, onlyMissing: Boolean = false): List<String> {
@@ -183,7 +200,7 @@ object Blocklists {
             val errors = mutableListOf<String>()
             for (l in all) {
                 if (!enabled(l) || l.url == null) continue
-                if (onlyMissing && file(ctx, l.id).exists()) continue
+                if (onlyMissing && !missing(ctx, l)) continue
                 download(ctx, l)?.let { errors += it }
             }
             apply(ctx)
@@ -198,7 +215,7 @@ object Blocklists {
         val week = 7L * 24 * 3600 * 1000
         val now = System.currentTimeMillis()
         val downloadable = all.filter { enabled(it) && it.url != null }
-        val missing = downloadable.any { !file(ctx, it.id).exists() }
+        val missing = downloadable.any { missing(ctx, it) }
         val old = downloadable.any { now - Store.listInfo(it.id).first > week }
         if (old && Store.autoUpdateLists) updateAll(ctx) else if (missing) updateAll(ctx, onlyMissing = true)
     }

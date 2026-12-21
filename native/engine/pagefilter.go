@@ -150,8 +150,11 @@ func (pf *PageFilter) AddFile(path string) error {
 func (pf *PageFilter) AddReader(r io.Reader) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	var g listGate
 	for sc.Scan() {
-		pf.AddLine(sc.Text())
+		if g.use(sc.Text()) {
+			pf.AddLine(sc.Text())
+		}
 	}
 }
 
@@ -247,6 +250,19 @@ func (pf *PageFilter) addCosmetic(line string) bool {
 	if strings.HasPrefix(body, "+js(") {
 		pf.addScriptlet(domains, body, sep == "#@#", true)
 		return true
+	}
+	// uBlock: "selector:style(declarations)" is CSS injection, "selector:remove()" is hiding.
+	if sel, decl, ok := uboStyle(body); ok {
+		if sep == "#@#" || domains == "" || sel == "" || procedural(sel) || strings.ContainsAny(sel+decl, "{}") || strings.Contains(decl, "url(") {
+			pf.skip("CSS injection: generic or advanced")
+			return true
+		}
+		return pf.addCosmetic(domains + "#$#" + sel + " { " + decl + " }")
+	}
+	if strings.HasSuffix(body, ":remove()") {
+		if sel := strings.TrimSuffix(body, ":remove()"); sel != "" && !procedural(sel) {
+			body = sel
+		}
 	}
 	if procedural(body) || strings.ContainsAny(body, "{}") {
 		{
@@ -971,4 +987,13 @@ func pageWords(html []byte) map[string]bool {
 		i = j
 	}
 	return w
+}
+
+// uboStyle splits "selector:style(declarations)" (the :style() part last).
+func uboStyle(body string) (sel, decl string, ok bool) {
+	i := strings.LastIndex(body, ":style(")
+	if i < 0 || !strings.HasSuffix(body, ")") {
+		return "", "", false
+	}
+	return strings.TrimSpace(body[:i]), strings.TrimSpace(body[i+len(":style(") : len(body)-1]), true
 }

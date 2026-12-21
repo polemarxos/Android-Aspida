@@ -1,6 +1,12 @@
 # Changes
 
 ## 1.5.9
+Lists:
+- **uBlock Origin's lists**: AdGuard lists are now downloaded in their uBlock Origin version (the Android version had rules for AdGuard's own app that could break some sites). New lists, on by default: **uBlock filters, uBlock Unbreak** (fixes pages other lists break), **uBlock Quick fixes, uBlock Badware risks, uBlock Privacy, uBlock Cookie Notices**.
+- Lists that moved to a new address are downloaded again right away.
+- Rules meant only for some browsers or blockers (`!#if … !#endif` in a list) are now skipped as they should be.
+- uBlock's `:style()` and `:remove()` rules are used.
+
 Ads inside web pages (needs HTTPS filtering):
 - **Page scripts from the lists now run**: about 8,000 rules that click "Reject" on cookie notices (Google too), set consent cookies, stop anti-adblock walls, pop-ups and many video-ad scripts. Aspida has its own version of the 35 most used kinds (about 95% of all such rules); plain JavaScript from lists is never run. Works with sites' security rules (CSP) without weakening them.
 - **HTML cleaning ($$)**: ad and anti-adblock scripts are taken out of pages before the browser gets them.
