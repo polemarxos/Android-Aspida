@@ -133,7 +133,12 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
         val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
         DisposableEffect(lifecycle) {
             val pm = ctx.getSystemService(android.os.PowerManager::class.java)
-            val check = { batteryFree = runCatching { pm.isIgnoringBatteryOptimizations(ctx.packageName) }.getOrDefault(true) }
+            val check = {
+                batteryFree = runCatching { pm.isIgnoringBatteryOptimizations(ctx.packageName) }.getOrDefault(true)
+                // Allowed once is enough: some phones (Xiaomi) reset it after a restart, and
+                // asking every time would only annoy. Settings still offers it.
+                if (batteryFree) Store.batteryHintHidden = true
+            }
             check()
             val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) check() }
             lifecycle.lifecycle.addObserver(obs)

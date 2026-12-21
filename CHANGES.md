@@ -3,7 +3,7 @@
 ## 1.6.1
 - **Fixed: connections Aspida stopped (ad servers, blocked apps) stayed in its connection table for up to 30 minutes.** After heavy browsing that meant thousands of dead entries, more memory and a little more work for every packet. They now leave within about a minute.
 - **Mobile data that doesn't tell its packet size**: Aspida now assumes a safe size (1280), so the tunnel can't stall with "message too long".
-- **Home: "Keep Aspida running"** when battery saving can stop Aspida, with an Allow button.
+- **Home: "Keep Aspida running"** when battery saving can stop Aspida, with an Allow button. Shown until you allow it once (some phones reset the setting after a restart; Settings still has it).
 - Turning Aspida on (or changing a setting) while a restart was already waiting no longer builds the VPN twice.
 - Firefox account and sync connections (no ads) go straight through instead of being filtered.
 - Debug log: the same problem repeated is shown once with a count; open connections are broken down (finished, stopped by Aspida).
