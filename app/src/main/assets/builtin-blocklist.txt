@@ -101,3 +101,5 @@
 ||an.yandex.ru^
 ||mc.yandex.ru^
 ||appmetrica.yandex.ru^
+! Video ads (VAST) that players ask from rotating ad servers when they think a blocker is on
+/v1/vast.php?$third-party

@@ -180,3 +180,18 @@ func TestPathExceptionsStayNarrow(t *testing.T) {
 		t.Fatal("whole-site exceptions ignored")
 	}
 }
+
+func TestBuiltinVideoAds(t *testing.T) {
+	pf := NewPageFilter()
+	if err := pf.AddFile("../../app/src/main/assets/builtin-blocklist.txt"); err != nil {
+		t.Fatal(err)
+	}
+	ad := &Request{URL: "https://s.rotating-example.com/v1/vast.php?ts=1&idz=2&sub=0", Host: "s.rotating-example.com", Type: tXHR, ThirdParty: true, PageHost: "www.example.com"}
+	if !pf.Blocked(ad) {
+		t.Fatal("video ad request not blocked")
+	}
+	own := &Request{URL: "https://www.example.com/v1/vast.php?x=1", Host: "www.example.com", Type: tXHR, ThirdParty: false, PageHost: "www.example.com"}
+	if pf.Blocked(own) {
+		t.Fatal("first-party request blocked")
+	}
+}
