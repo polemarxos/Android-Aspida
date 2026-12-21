@@ -44,6 +44,9 @@ object Blocklists {
             ListCategory.ADS, true, url = "https://easylist.to/easylist/easylist.txt"),
         BlockList("ubo-filters", "uBlock filters", "uBlock Origin's own ad list",
             ListCategory.ADS, true, url = "https://ublockorigin.github.io/uAssets/filters/filters.txt"),
+        BlockList("greek", "Greek AdBlock Filter", "Ads on Greek and Cypriot sites",
+            ListCategory.ADS, java.util.Locale.getDefault().language == "el",
+            url = "https://www.void.gr/kargig/void-gr-filters.txt"),
 
         BlockList("easyprivacy", "EasyPrivacy", "Trackers and analytics",
             ListCategory.TRACKERS, true, url = "https://easylist.to/easylist/easyprivacy.txt"),

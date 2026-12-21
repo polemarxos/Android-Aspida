@@ -4,6 +4,7 @@
 - **Video ads before videos**: some players, when they think an ad blocker is on, ask a different ad server each time (a new name every day), so no list can name it. Aspida now blocks the video-ad request itself (`/v1/vast.php?` to another site's server), whatever server it goes to.
 - **Pop-under ad tabs** from the same rotating servers are blocked too, and a blocked page that a site opened by itself closes on its own.
 - **New list: uBlock filters** (uBlock Origin's own ad list), on by default under Ads.
+- **New list: Greek AdBlock Filter** (ads on Greek and Cypriot sites), under Ads; on by default when the phone is in Greek.
 - Rules meant only for some browsers or blockers (`!#if … !#endif` in a list) are skipped as they should be, and uBlock's `:style()` and `:remove()` rules are used.
 
 ## 1.6.1
