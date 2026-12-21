@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -312,5 +314,34 @@ func TestDenyAllowAndPopunder(t *testing.T) {
 	}
 	if !pf.Blocked(q("ads.example")) || pf.Blocked(q("www.gstatic.com")) || pf.Blocked(q("google.com")) {
 		t.Fatal("denyallow")
+	}
+}
+
+func TestPopupScript(t *testing.T) {
+	pf := NewPageFilter()
+	for _, l := range []string{"/v1/link.php?*idzone=$document,popup", "&zoneid=*&direct=$popup", "||ads.example^$popup", "/pop.php?$popup,domain=one.example", "||t.co^$popup,domain=one.example"} {
+		pf.AddLine(l)
+	}
+	js := pf.PopupScript("www.two.example")
+	if strings.Contains(js, "pop\\\\.php") || strings.Contains(js, "ads") {
+		t.Fatal("wrong rules for this site: " + js)
+	}
+	var list []string
+	if err := json.Unmarshal([]byte(js), &list); err != nil || list[0] != "aspida-popups" {
+		t.Fatal(js)
+	}
+	match := func(u string) bool {
+		for _, e := range list[1:] {
+			if regexp.MustCompile("(?i)" + e).MatchString(u) {
+				return true
+			}
+		}
+		return false
+	}
+	if !match("https://s.rot.example/v1/link.php?t=4&cat=&idzone=36&type=8") || !match("https://x.example/a?b=1&zoneid=5&direct=1") || match("https://news.example/story") {
+		t.Fatal("patterns: " + js)
+	}
+	if !strings.Contains(pf.PopupScript("one.example"), "pop") || !strings.Contains(pf.PopupScript("one.example"), "t\\\\.co") {
+		t.Fatal("site pop-up rules: " + pf.PopupScript("one.example"))
 	}
 }

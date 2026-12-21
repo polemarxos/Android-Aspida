@@ -582,6 +582,30 @@
     },
     'json-prune-fetch-response': function (a) { prunedFetch.push({ m: requestMatcher(a[2]), prune: makePruner(a) }); hookFetch(); },
     'json-prune-xhr-response': function (a) { xhrPrune.push({ m: requestMatcher(a[2]), prune: makePruner(a) }); hookXhr(); },
+    'aspida-popups': function (a) {
+      // Pop-up and pop-under ad tabs: never opened (window.open, or a link clicked by a script).
+      var res = [];
+      for (var i = 0; i < a.length; i++) { try { res.push(new RegExp(a[i], 'i')); } catch (e) { } }
+      function isAd(u) {
+        try { u = new URL(String(u), location.href); } catch (e) { return false; }
+        if (u.origin === location.origin || !/^https?:$/.test(u.protocol)) return false;
+        var s = u.href;
+        for (var k = 0; k < res.length; k++) if (res[k].test(s)) return true;
+        return false;
+      }
+      var fake = function () {
+        return { closed: false, close: function () { this.closed = true; }, focus: function () { }, blur: function () { },
+          postMessage: function () { }, document: { write: function () { }, close: function () { } }, location: { href: '', replace: function () { }, assign: function () { } } };
+      };
+      var wo = W.open;
+      W.open = function (u) { if (u && isAd(u)) return fake(); return wo.apply(this, arguments); };
+      var ac = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () { if (isAd(this.href)) return; return ac.apply(this, arguments); };
+      D.addEventListener('click', function (e) {
+        var t = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+        if (t && (!e.isTrusted || t.target === '_blank') && isAd(t.href)) { e.preventDefault(); e.stopImmediatePropagation(); }
+      }, true);
+    },
     'aspida-generic': function () {
       // Switch on the hiding rules for every site once the page has started (as uBlock does).
       function on() { var st = D.getElementById('aspida-g'); if (st) st.media = 'all'; }

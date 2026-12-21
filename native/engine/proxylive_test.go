@@ -71,7 +71,8 @@ func TestLiveProxy(t *testing.T) {
 		}
 		return c, nil
 	}
-	defer func() { testDial = nil }()
+	testNoRejects = true
+	defer func() { testDial = nil; testNoRejects = false }()
 	e := &Engine{}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

@@ -252,7 +252,13 @@ func noteTrusted(uid int) {
 // eof: the browser just closed the connection, which it also does when it no longer needs one
 // (it opened two and used the other). That only counts while the browser hasn't accepted the
 // certificate lately; a real refusal (a TLS alert) always counts.
+// testNoRejects: browser tests here can't trust the certificate up front; never pause filtering.
+var testNoRejects bool
+
 func noteReject(uid int, host string, eof bool) {
+	if testNoRejects {
+		return
+	}
 	uid %= 100000
 	untrustedMu.Lock()
 	defer untrustedMu.Unlock()
@@ -986,6 +992,13 @@ func (h *pageProxy) modify(resp *http.Response) error {
 	calls := pf.Scripts(host)
 	if calls != "" {
 		scripts = strings.Count(calls, "],[") + 1
+	}
+	if pop := pf.PopupScript(host); pop != "" {
+		if calls == "" {
+			calls = "[" + pop + "]"
+		} else {
+			calls = calls[:len(calls)-1] + "," + pop + "]"
+		}
 	}
 	if genericCSS != "" {
 		// The rules for every site go on a moment after the page starts (see CSSParts).

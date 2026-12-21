@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bufio"
+	"encoding/json"
 	"io"
 	"os"
 	"regexp"
@@ -15,6 +16,9 @@ import (
 // address (EasyList / AdGuard "network" rules with paths, file types and sites) and page parts
 // hidden with CSS (element hiding). Server-name rules are in Blocklist.
 type PageFilter struct {
+	// Pop-up rules with an address pattern, also checked in the page itself (so ad tabs are
+	// never opened: a page can't close a tab it opened through a link).
+	popJS []popRule
 	// Page scripts: by site, for every site, exceptions by site, sites with none.
 	scriptSite   map[string][]string
 	scriptAlways []string
@@ -508,6 +512,9 @@ func (pf *PageFilter) addNetwork(line string) {
 			return
 		}
 		r.types |= tPopup
+		if !exception {
+			pf.addPopupJS(pattern, isRe, r)
+		}
 	}
 	if isRe {
 		expr := pattern[1 : len(pattern)-1]
@@ -1103,4 +1110,87 @@ func longestLiteral(p string) int {
 		}
 	}
 	return best
+}
+
+type popRule struct {
+	re      string // JavaScript regular expression for the address
+	domains []string
+	not     []string
+}
+
+// addPopupJS keeps a pop-up rule for the page script. Rules that only name a server ("||ads.com^")
+// are left out: those servers are already blocked by name.
+func (pf *PageFilter) addPopupJS(pattern string, isRe bool, r *netRule) {
+	var re string
+	if isRe {
+		re = pattern[1 : len(pattern)-1]
+	} else {
+		if d := strings.TrimSuffix(strings.TrimPrefix(pattern, "||"), "^"); strings.HasPrefix(pattern, "||") && validDomain(d) && len(r.domains) == 0 {
+			return
+		}
+		re = abpToRegex(pattern)
+	}
+	pf.popJS = append(pf.popJS, popRule{re, r.domains, r.notDomains})
+}
+
+// abpToRegex turns an address pattern ("||ads.example^", "/pop.php?*&zone=") into a regular
+// expression (JavaScript and Go read it the same way).
+func abpToRegex(p string) string {
+	var b strings.Builder
+	if strings.HasPrefix(p, "||") {
+		b.WriteString(`^[a-z][a-z0-9+.-]*://([^/?#]*\.)?`)
+		p = p[2:]
+	} else if strings.HasPrefix(p, "|") {
+		b.WriteString("^")
+		p = p[1:]
+	}
+	end := strings.HasSuffix(p, "|")
+	p = strings.TrimSuffix(p, "|")
+	for _, c := range p {
+		switch c {
+		case '*':
+			b.WriteString(".*")
+		case '^':
+			b.WriteString(`([^\w.%-]|$)`)
+		default:
+			b.WriteString(regexp.QuoteMeta(string(c)))
+		}
+	}
+	if end {
+		b.WriteString("$")
+	}
+	return b.String()
+}
+
+// PopupScript is the page-script call that stops pop-up ad tabs on this site ("" if none).
+func (pf *PageFilter) PopupScript(host string) string {
+	if pf == nil || len(pf.popJS) == 0 {
+		return ""
+	}
+	names := map[string]bool{}
+	for _, d := range append(hostParents(strings.ToLower(host)), wildcardNames(host)...) {
+		names[d] = true
+	}
+	res := []string{"aspida-popups"}
+	for _, r := range pf.popJS {
+		ok := len(r.domains) == 0
+		for _, d := range r.domains {
+			if names[d] {
+				ok = true
+			}
+		}
+		for _, d := range r.not {
+			if names[d] {
+				ok = false
+			}
+		}
+		if ok {
+			res = append(res, r.re)
+		}
+	}
+	if len(res) == 1 {
+		return ""
+	}
+	b, _ := json.Marshal(res)
+	return string(b)
 }
