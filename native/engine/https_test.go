@@ -47,7 +47,7 @@ func newTestSite(t *testing.T, names ...string) *testSite {
 }
 
 const testPage = `<!doctype html><html><head><title>t</title></head><body>
-<div class="ad-box">AD</div><div class="sponsor">S</div><p>text</p></body></html>`
+<div class="ad-box">AD</div><div class="sponsor">S</div><p>text</p><script>if (adblock) wall();</script></body></html>`
 
 func (s *testSite) serve(t *testing.T, l net.Listener) {
 	mux := http.NewServeMux()
@@ -115,7 +115,8 @@ func setupHTTPSFilter(t *testing.T, site *testSite, uid int, extra string) strin
 		t.Fatal(err)
 	}
 	list := filepath.Join(t.TempDir(), "list.txt")
-	os.WriteFile(list, []byte("||site.test/ads/*\n##.ad-box\nsite.test##.sponsor\n||adhost.test^\n"), 0o644)
+	os.WriteFile(list, []byte("||site.test/ads/*\n##.ad-box\nsite.test##.sponsor\n||adhost.test^\n"+
+		"site.test#%#//scriptlet('set-cookie', 'consent', 'false')\nsite.test$$script[tag-content=\"adblock\"]\n"), 0o644)
 	if _, err := LoadBlocklist(fmt.Sprintf(`{"files":[%q],"pages":true}`, list)); err != nil {
 		t.Fatal(err)
 	}
@@ -143,6 +144,10 @@ func checkFiltering(t *testing.T, c *http.Client, base string) {
 	csp := resp.Header.Get("Content-Security-Policy")
 	if !strings.Contains(csp, "'nonce-") || !strings.Contains(body, `<style nonce="`) {
 		t.Fatalf("CSP: %s", csp)
+	}
+	// Page script allowed by its hash; the anti-adblock script removed from the page.
+	if !strings.Contains(body, `<script id="aspida-js">`) || !strings.Contains(csp, "script-src-elem 'self' 'sha256-") || strings.Contains(body, "wall()") {
+		t.Fatalf("page script / HTML filtering: csp %q\n%s", csp, body)
 	}
 	if resp, _ = get(t, c, base+"/ads/x.js", "script"); resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("ad script: %d", resp.StatusCode)

@@ -14,6 +14,22 @@ import (
 // address (EasyList / AdGuard "network" rules with paths, file types and sites) and page parts
 // hidden with CSS (element hiding). Server-name rules are in Blocklist.
 type PageFilter struct {
+	// Page scripts: by site, for every site, exceptions by site, sites with none.
+	scriptSite   map[string][]string
+	scriptAlways []string
+	scriptExcept map[string]map[string]bool
+	noScripts    map[string]bool
+	Scriptlets   int // page scripts in use
+
+	// HTML filtering ($$)
+	htmlSite   map[string][]*htmlRule
+	htmlAlways []*htmlRule
+	htmlExcept map[string]map[string]bool
+	HTMLRules  int
+
+	Skipped map[string]int  // audit only: rules not used, by reason
+	bad     map[string]bool // rules cancelled with $badfilter
+
 	byToken map[string][]*netRule // rules indexed by a word their address must contain
 	generic []*netRule            // rules without such a word (checked for every request)
 	allowTk map[string][]*netRule // exceptions, the same way
@@ -99,9 +115,7 @@ func (q *Request) names() []string {
 			}
 			d = d[i+1:]
 		}
-		if etld, err := publicsuffix.EffectiveTLDPlusOne(h); err == nil {
-			q.pageNames = append(q.pageNames, strings.TrimSuffix(etld, "."+publicSuffix(etld))+".*")
-		}
+		q.pageNames = append(q.pageNames, wildcardNames(h)...)
 		if q.pageNames == nil {
 			q.pageNames = []string{}
 		}
@@ -115,6 +129,8 @@ func NewPageFilter() *PageFilter {
 	return &PageFilter{
 		byToken: map[string][]*netRule{}, allowTk: map[string][]*netRule{}, hostTypes: map[string]uint16{},
 		noCosmetic: map[string]bool{}, noGeneric: map[string]bool{}, allowSite: map[string]bool{},
+		scriptSite: map[string][]string{}, scriptExcept: map[string]map[string]bool{}, noScripts: map[string]bool{},
+		htmlSite: map[string][]*htmlRule{}, htmlExcept: map[string]map[string]bool{},
 		hideSite: map[string][]string{}, hideSiteNot: map[string][]string{}, hideByKey: map[string][]string{},
 		hideException: map[string]map[string]bool{}, genericExcept: map[string]bool{}, cssSite: map[string][]string{},
 	}
@@ -149,9 +165,20 @@ var proceduralMarks = []string{
 }
 
 // AddLine reads one rule.
+// skip counts a rule that isn't used (only when Skipped is set: the audit test).
+func (pf *PageFilter) skip(why string) {
+	if pf.Skipped != nil {
+		pf.Skipped[why]++
+	}
+}
+
 func (pf *PageFilter) AddLine(line string) {
 	line = strings.TrimSpace(line)
 	if line == "" || line[0] == '!' || line[0] == '[' || strings.HasPrefix(line, "# ") || line == "#" {
+		return
+	}
+	if pf.bad[line] {
+		pf.skip("cancelled by $badfilter")
 		return
 	}
 	// Cosmetic rules: domains##selector, domains#@#selector, domains#$#css { … }, …
@@ -177,10 +204,34 @@ func (pf *PageFilter) addCosmetic(line string) bool {
 		return true
 	}
 	switch sep {
+	case "#?#", "#@?#":
+		// Extended CSS: those that only use :has(), :is(), :not() are plain CSS for today's
+		// browsers, so they work as normal hiding rules.
+		if procedural(body) || strings.ContainsAny(body, "{}") {
+			pf.skip("hide: advanced (" + sep + ")")
+			return true
+		}
+		if sep == "#?#" {
+			sep = "##"
+		} else {
+			sep = "#@#"
+		}
+	case "#$?#", "#@$?#":
+		pf.skip("hide: advanced (" + sep + ")")
+		return true
+	case "#%#", "#@%#":
+		pf.addScriptlet(domains, body, sep == "#@%#", false)
+		return true
+	case "$$", "$@$":
+		pf.addHTMLRule(domains, body, sep == "$@$")
+		return true
+	}
+	switch sep {
 	case "##", "#@#":
 	case "#$#":
 		// AdGuard CSS injection: "selector { declarations }" (only plain ones).
 		if !strings.Contains(body, "{") || strings.Contains(body, "remove:") || procedural(body) || domains == "" {
+			pf.skip("CSS injection: generic or advanced")
 			return true
 		}
 		for _, d := range splitDomains(domains) {
@@ -193,7 +244,14 @@ func (pf *PageFilter) addCosmetic(line string) bool {
 	default:
 		return true // scripts, extended CSS, HTML filtering: not supported here
 	}
-	if procedural(body) || strings.HasPrefix(body, "+js(") || strings.ContainsAny(body, "{}") {
+	if strings.HasPrefix(body, "+js(") {
+		pf.addScriptlet(domains, body, sep == "#@#", true)
+		return true
+	}
+	if procedural(body) || strings.ContainsAny(body, "{}") {
+		{
+			pf.skip("hide: advanced (in ##)")
+		}
 		return true
 	}
 	if sep == "#@#" {
@@ -305,6 +363,7 @@ func (pf *PageFilter) addNetwork(line string) {
 	}
 	// Regular expressions aren't used (slow, and rare in these lists).
 	if len(pattern) > 1 && pattern[0] == '/' && strings.HasSuffix(pattern, "/") {
+		pf.skip("network: regular expression")
 		return
 	}
 	r := &netRule{}
@@ -364,6 +423,7 @@ func (pf *PageFilter) addNetwork(line string) {
 				// Blocked either way.
 			case "elemhide", "ehide", "generichide", "ghide", "specifichide", "shide", "content", "jsinject", "extension", "urlblock", "genericblock", "stealth", "network":
 				if !exception {
+					pf.skip("network: option " + name)
 					return
 				}
 				site = name
@@ -372,6 +432,7 @@ func (pf *PageFilter) addNetwork(line string) {
 			default:
 				// removeparam, csp, replace, cookie, header, badfilter, denyallow, … : these change
 				// requests rather than block them. Skipping is safer than blocking wrongly.
+				pf.skip("network: option " + name)
 				return
 			}
 		}
@@ -380,12 +441,14 @@ func (pf *PageFilter) addNetwork(line string) {
 		// Only for pop-up windows: not something a request filter can see. (Read as a rule
 		// for every request, "|http*://*?$popup,third-party,domain=…" blocked a whole site's
 		// style sheets and scripts.)
+		pf.skip("network: pop-up only")
 		return
 	}
 	// Exceptions that switch features off for a whole site.
 	if exception {
-		d := hostOfPattern(pattern)
-		if d == "" && len(r.domains) > 0 {
+		// Only whole-site exceptions switch features off for a site.
+		d := siteOfPattern(strings.ToLower(pattern))
+		if d == "" && pattern == "" && len(r.domains) > 0 {
 			d = r.domains[0]
 		}
 		switch site {
@@ -399,9 +462,14 @@ func (pf *PageFilter) addNetwork(line string) {
 				pf.noGeneric[d] = true
 			}
 			return
+		case "jsinject", "content":
+			if d != "" {
+				pf.noScripts[d] = true
+			}
+			return
 		case "":
 		default:
-			return // specifichide, content, jsinject, …: nothing to switch off here
+			return // specifichide, extension, …: nothing to switch off here
 		}
 		if r.types&tDocument != 0 && d != "" {
 			// @@||site^$document: the whole site is left alone.
@@ -435,12 +503,15 @@ func (pf *PageFilter) addNetwork(line string) {
 	// "||server.com^" with nothing else is already blocked by name (DNS and server name), so
 	// the browser never reaches it: no need to keep it here too (the big lists are mostly these).
 	if !exception && r.hostAnchor && options == "" && !strings.ContainsAny(strings.TrimSuffix(pattern, "^"), "/^*|?=") {
+		pf.skip("network: whole server (done by DNS and server name instead)")
 		return
 	}
 	if pattern == "" && len(r.domains) == 0 {
+		pf.skip("network: would match everything")
 		return // would match everything
 	}
 	if len(pattern) < 3 && !r.hostAnchor && len(r.domains) == 0 {
+		pf.skip("network: too short")
 		return
 	}
 	r.parts = strings.Split(pattern, "*")
@@ -471,6 +542,25 @@ func (pf *PageFilter) addNetwork(line string) {
 	} else {
 		pf.byToken[tok] = append(pf.byToken[tok], r)
 	}
+}
+
+// siteOfPattern gives the site of a whole-site pattern ("||site^", "||site", "||site/", "||site^|")
+// and "" for anything narrower (a path, a wildcard): "@@||google.com/recaptcha/$document" is only
+// about that page, not all of google.com.
+func siteOfPattern(p string) string {
+	d := hostOfPattern(p)
+	if d == "" {
+		return ""
+	}
+	rest := strings.TrimPrefix(p[2:], d)
+	if len(rest) > len(p) {
+		return ""
+	}
+	switch strings.ToLower(rest) {
+	case "", "^", "/", "^|", "|":
+		return d
+	}
+	return ""
 }
 
 func hostOfPattern(p string) string {
@@ -820,11 +910,8 @@ func (pf *PageFilter) CSS(host string, words map[string]bool) string {
 			noGeneric = true
 		}
 	}
-	// example.* rules
-	base := ""
-	if etld, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil {
-		base = strings.TrimSuffix(etld, "."+publicSuffix(etld)) + ".*"
-	}
+	// example.* rules (also www.example.*)
+	wild := wildcardNames(host)
 	var sels []string
 	seen := map[string]bool{}
 	add := func(s string) {
@@ -833,7 +920,7 @@ func (pf *PageFilter) CSS(host string, words map[string]bool) string {
 			sels = append(sels, s)
 		}
 	}
-	for _, d := range append(parents, base) {
+	for _, d := range append(parents, wild...) {
 		for _, s := range pf.hideSite[d] {
 			if !except[s] && !seen[s] {
 				seen[s] = true
@@ -856,7 +943,7 @@ func (pf *PageFilter) CSS(host string, words map[string]bool) string {
 		b.WriteString(s)
 		b.WriteString("{display:none!important}\n")
 	}
-	for _, d := range append(parents, base) {
+	for _, d := range append(parents, wild...) {
 		for _, c := range pf.cssSite[d] {
 			b.WriteString(c)
 			b.WriteByte('\n')

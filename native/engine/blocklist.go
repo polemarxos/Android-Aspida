@@ -14,6 +14,7 @@ type Blocklist struct {
 	exact  map[string]struct{}
 	suffix map[string]struct{}
 	allow  map[string]struct{} // allowed, with their subdomains
+	bad    map[string]bool     // rules cancelled with $badfilter
 }
 
 func NewBlocklist() *Blocklist {
@@ -103,7 +104,7 @@ func parseRule(rule string) (domain string, ok, thirdParty bool) {
 // AddLine reads one line of a hosts file, an adblock/AdGuard/EasyList list or a plain domain list.
 func (b *Blocklist) AddLine(line string) {
 	line = strings.TrimSpace(line)
-	if line == "" || line[0] == '#' || line[0] == '!' || line[0] == '[' {
+	if line == "" || line[0] == '#' || line[0] == '!' || line[0] == '[' || b.bad[line] {
 		return
 	}
 	if i := strings.Index(line, " #"); i >= 0 {

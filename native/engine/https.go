@@ -907,6 +907,20 @@ func (h *pageProxy) modify(resp *http.Response) error {
 		}
 		resp.Header.Del("Content-Encoding")
 	}
+	// HTML filtering: elements taken out of the page.
+	if rules := pf.htmlRulesFor(host); len(rules) > 0 {
+		var n int
+		body, n = filterHTML(body, rules)
+		if n > 0 {
+			diag.step("html_elements_removed")
+		}
+	}
+	// Page scripts first, so they run before the page's own scripts.
+	if calls := pf.Scripts(host); calls != "" {
+		js, hash := pageScript(calls)
+		allowScriptHash(resp.Header, hash)
+		body = injectStyle(body, "<script id=\"aspida-js\">"+js+"</script>")
+	}
 	css := pf.CSS(host, pageWords(body))
 	if css != "" {
 		nonce := randomNonce()
@@ -965,7 +979,24 @@ func allowStyleNonce(h http.Header, nonce string) {
 	}
 }
 
+// allowScriptHash lets Aspida's page script pass the page's Content-Security-Policy.
+func allowScriptHash(h http.Header, hash string) {
+	vals := h.Values("Content-Security-Policy")
+	if len(vals) == 0 {
+		return
+	}
+	h.Del("Content-Security-Policy")
+	for _, v := range vals {
+		h.Add("Content-Security-Policy", addSource(v, "script", " '"+hash+"'"))
+	}
+}
+
 func addNonce(policy, nonce string) string {
+	return addSource(policy, "style", " 'nonce-"+nonce+"'")
+}
+
+// addSource adds a nonce or hash for an inline style or script where the policy would block it.
+func addSource(policy, kind, tok string) string {
 	dirs := strings.Split(policy, ";")
 	find := func(name string) int {
 		for i, d := range dirs {
@@ -983,13 +1014,12 @@ func addNonce(policy, nonce string) string {
 		// With a nonce or hash, 'unsafe-inline' is ignored, so a nonce is needed then too.
 		return !hasInline || hasNonceOrHash
 	}
-	tok := " 'nonce-" + nonce + "'"
-	for _, name := range []string{"style-src-elem", "style-src"} {
+	for _, name := range []string{kind + "-src-elem", kind + "-src"} {
 		if i := find(name); i >= 0 {
 			if needs(dirs[i]) {
 				dirs[i] += tok
 			}
-			if name == "style-src-elem" {
+			if name == kind+"-src-elem" {
 				return strings.Join(dirs, ";")
 			}
 			return strings.Join(dirs, ";")
@@ -997,7 +1027,7 @@ func addNonce(policy, nonce string) string {
 	}
 	if i := find("default-src"); i >= 0 && needs(dirs[i]) {
 		f := strings.Fields(dirs[i])
-		dirs = append(dirs, " style-src-elem "+strings.Join(f[1:], " ")+tok)
+		dirs = append(dirs, " "+kind+"-src-elem "+strings.Join(f[1:], " ")+tok)
 	}
 	return strings.Join(dirs, ";")
 }

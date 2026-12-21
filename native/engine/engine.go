@@ -329,12 +329,15 @@ func LoadBlocklist(js string) (int, error) {
 	if err := json.Unmarshal([]byte(js), &in); err != nil {
 		return 0, err
 	}
+	bad := badfilters(in.Files)
 	b := NewBlocklist()
+	b.bad = bad
 	for _, f := range in.Files {
 		_ = b.AddFile(f)
 	}
 	if in.Pages {
 		pf := NewPageFilter()
+		pf.bad = bad
 		for _, f := range in.Files {
 			_ = pf.AddFile(f)
 		}

@@ -60,7 +60,7 @@ object Blocklists {
         BlockList("ag-cookies", "AdGuard Cookie Notices", "Cookie pop-ups",
             ListCategory.ANNOYANCES, true, url = "https://filters.adtidy.org/android/filters/18.txt"),
         BlockList("fanboy-cookie", "EasyList Cookie List", "Cookie pop-ups",
-            ListCategory.ANNOYANCES, false, url = "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt"),
+            ListCategory.ANNOYANCES, true, url = "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt"),
         BlockList("ag-popups", "AdGuard Popups", "Pop-up ads",
             ListCategory.ANNOYANCES, false, url = "https://filters.adtidy.org/android/filters/19.txt"),
         BlockList("ag-appbanners", "AdGuard Mobile App Banners", "\"Get our app\" banners",

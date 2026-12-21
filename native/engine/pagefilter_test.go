@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -120,5 +121,62 @@ example.com#%#//scriptlet("abort-on-property-read", "ads")
 	// Words not on the page: their generic rules stay out.
 	if css = pf.CSS("other.com", map[string]bool{}); strings.Contains(css, ".ad-box") {
 		t.Errorf("unneeded generic rules:\n%s", css)
+	}
+}
+
+func TestBadfilter(t *testing.T) {
+	if unBadfilter("||ads.example.com^$script,badfilter") != "||ads.example.com^$script" ||
+		unBadfilter("||x.com^$badfilter") != "||x.com^" || unBadfilter("||x.com^$script") != "" {
+		t.Fatal("unBadfilter")
+	}
+	dir := t.TempDir()
+	a, c := dir+"/a.txt", dir+"/b.txt"
+	os.WriteFile(a, []byte("||cdn.example.com/lib/*$script\n||tracker.test^\n"), 0o644)
+	os.WriteFile(c, []byte("||cdn.example.com/lib/*$script,badfilter\n||tracker.test^$badfilter\n"), 0o644)
+	bad := badfilters([]string{a, c})
+	pf := NewPageFilter()
+	pf.bad = bad
+	pf.AddFile(a)
+	pf.AddFile(c)
+	if pf.Blocked(&Request{URL: "https://cdn.example.com/lib/x.js", Host: "cdn.example.com", Type: tScript, PageHost: "site.test"}) {
+		t.Fatal("cancelled page rule still blocks")
+	}
+	b := NewBlocklist()
+	b.bad = bad
+	b.AddFile(a)
+	b.AddFile(c)
+	if b.Blocked("tracker.test") {
+		t.Fatal("cancelled server rule still blocks")
+	}
+}
+
+func TestHasRules(t *testing.T) {
+	pf := NewPageFilter()
+	pf.AddLine(`site.test#?#div.card:has(> a[href*="/aclk?"])`)
+	pf.AddLine(`site.test#?#div:contains(Sponsored)`)
+	pf.AddLine(`other.test#?#.box:has(.ad)`)
+	pf.AddLine(`other.test#@?#.box:has(.ad)`)
+	css := pf.CSS("site.test", nil)
+	if !strings.Contains(css, `div.card:has(> a[href*="/aclk?"]){display:none`) || strings.Contains(css, "contains") {
+		t.Fatalf("site css: %q", css)
+	}
+	if c := pf.CSS("other.test", nil); strings.Contains(c, ".box") {
+		t.Fatalf("exception ignored: %q", c)
+	}
+}
+
+func TestPathExceptionsStayNarrow(t *testing.T) {
+	pf := NewPageFilter()
+	pf.AddLine(`@@||google.com/recaptcha/api2/$document`)
+	pf.AddLine(`@@||whole.test^$document`)
+	pf.AddLine(`@@||nohide.test^$elemhide`)
+	pf.AddLine(`google.com##.cookie-box`)
+	pf.AddLine(`whole.test##.ad`)
+	pf.AddLine(`nohide.test##.ad`)
+	if !strings.Contains(pf.CSS("www.google.com", nil), ".cookie-box") {
+		t.Fatal("a path exception switched off the whole site")
+	}
+	if pf.CSS("whole.test", nil) != "" || pf.CSS("nohide.test", nil) != "" {
+		t.Fatal("whole-site exceptions ignored")
 	}
 }

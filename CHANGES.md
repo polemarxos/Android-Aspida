@@ -1,5 +1,15 @@
 # Changes
 
+## 1.5.9
+Ads inside web pages (needs HTTPS filtering):
+- **Page scripts from the lists now run**: about 8,000 rules that click "Reject" on cookie notices (Google too), set consent cookies, stop anti-adblock walls, pop-ups and many video-ad scripts. Aspida has its own version of the 35 most used kinds (about 95% of all such rules); plain JavaScript from lists is never run. Works with sites' security rules (CSP) without weakening them.
+- **HTML cleaning ($$)**: ad and anti-adblock scripts are taken out of pages before the browser gets them.
+- **More hiding rules**: about 3,000 "advanced" rules that only need `:has()` (which browsers now understand) are used.
+- **Fixed: 103 sites (google.com, bing.com, airbnb.com, disqus.com, …) got no hiding at all**, because an exception for one page of a site (like Google's reCAPTCHA page) was read as one for the whole site.
+- **Fixed: rules the lists cancel with `$badfilter` are no longer used** (they could block things wrongly).
+- Rules for `www.example.*` (every country domain of a site) now match.
+- **EasyList Cookie List** is now on by default.
+
 ## 1.5.8
 - **Local Network Protection** (Home, on by default): local devices (TV, printer, NAS) go through the tunnel and can't be reached, except on Wi-Fi you trust. Off: local devices can be reached on every network. Your internet always stays in WireGuard; only the fixed home-network address ranges are opened (never what a Wi-Fi claims is local), and the VPN's own DNS and networks always stay in the tunnel.
 - Aspida reads the Wi-Fi name also when you open the app (Android hides it from background apps unless Location is "Allow all the time"); Home asks for "Allow all the time" when trusted Wi-Fi needs it.
