@@ -190,6 +190,10 @@ func TestBuiltinVideoAds(t *testing.T) {
 	if !pf.Blocked(ad) {
 		t.Fatal("video ad request not blocked")
 	}
+	pop := &Request{URL: "https://s.rotating-example.com/v1/link.php?cat=&idzone=3614329&type=8&p=x", Host: "s.rotating-example.com", Type: tDocument, ThirdParty: true}
+	if !pf.Blocked(pop) {
+		t.Fatal("pop-under tab not blocked")
+	}
 	own := &Request{URL: "https://www.example.com/v1/vast.php?x=1", Host: "www.example.com", Type: tXHR, ThirdParty: false, PageHost: "www.example.com"}
 	if pf.Blocked(own) {
 		t.Fatal("first-party request blocked")
