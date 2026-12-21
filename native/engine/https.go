@@ -980,18 +980,35 @@ func (h *pageProxy) modify(resp *http.Response) error {
 			diag.step("html_elements_removed")
 		}
 	}
+	siteCSS, genericCSS := pf.CSSParts(host, pageWords(body))
+	css := siteCSS + genericCSS
 	// Page scripts first, so they run before the page's own scripts.
-	if calls := pf.Scripts(host); calls != "" {
+	calls := pf.Scripts(host)
+	if calls != "" {
 		scripts = strings.Count(calls, "],[") + 1
+	}
+	if genericCSS != "" {
+		// The rules for every site go on a moment after the page starts (see CSSParts).
+		if calls == "" {
+			calls = `[["aspida-generic"]]`
+		} else {
+			calls = calls[:len(calls)-1] + `,["aspida-generic"]]`
+		}
+	}
+	if calls != "" {
 		js, hash := pageScript(calls)
 		allowScriptHash(resp.Header, hash)
 		body = injectStyle(body, "<script id=\"aspida-js\">"+js+"</script>")
 	}
-	css := pf.CSS(host, pageWords(body))
 	if css != "" {
 		nonce := randomNonce()
 		allowStyleNonce(resp.Header, nonce)
-		body = injectStyle(body, "<style nonce=\""+nonce+"\" id=\"aspida\">"+css+"</style>")
+		if genericCSS != "" {
+			body = injectStyle(body, "<style nonce=\""+nonce+"\" id=\"aspida-g\" media=\"not all\">"+genericCSS+"</style>")
+		}
+		if siteCSS != "" {
+			body = injectStyle(body, "<style nonce=\""+nonce+"\" id=\"aspida\">"+siteCSS+"</style>")
+		}
 	}
 	diag.conn(h.uid, host, fmt.Sprintf("page %s: %d hiding rules, %d page scripts, %d elements removed",
 		safePath(resp.Request.URL.Path), strings.Count(css, "\n"), scripts, removed))

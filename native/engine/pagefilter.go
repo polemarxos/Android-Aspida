@@ -975,8 +975,16 @@ func urlTokens(s string) []string {
 // CSS returns the style sheet that hides ads on a page of host; words are the class names and
 // ids (any word) found in the page, so only generic rules that can apply are included.
 func (pf *PageFilter) CSS(host string, words map[string]bool) string {
+	site, generic := pf.CSSParts(host, words)
+	return site + generic
+}
+
+// CSSParts gives the page's CSS in two parts: the site's own rules (used at once) and the
+// rules for every site (switched on a moment later, as uBlock does: a page's instant "is an ad
+// blocker on?" check then finds nothing hidden).
+func (pf *PageFilter) CSSParts(host string, words map[string]bool) (string, string) {
 	if pf == nil {
-		return ""
+		return "", ""
 	}
 	host = strings.ToLower(host)
 	var parents []string
@@ -990,7 +998,7 @@ func (pf *PageFilter) CSS(host string, words map[string]bool) string {
 	}
 	for _, d := range parents {
 		if pf.noCosmetic[d] {
-			return ""
+			return "", ""
 		}
 	}
 	except := map[string]bool{}
@@ -1024,6 +1032,7 @@ func (pf *PageFilter) CSS(host string, words map[string]bool) string {
 			}
 		}
 	}
+	siteCount := len(sels)
 	if !noGeneric {
 		for _, s := range pf.hideAlways {
 			add(s)
@@ -1034,10 +1043,14 @@ func (pf *PageFilter) CSS(host string, words map[string]bool) string {
 			}
 		}
 	}
-	var b strings.Builder
-	for _, s := range sels {
-		b.WriteString(s)
-		b.WriteString("{display:none!important}\n")
+	var b, g strings.Builder
+	for i, s := range sels {
+		w := &b
+		if i >= siteCount {
+			w = &g
+		}
+		w.WriteString(s)
+		w.WriteString("{display:none!important}\n")
 	}
 	for _, d := range append(parents, wild...) {
 		for _, c := range pf.cssSite[d] {
@@ -1045,7 +1058,7 @@ func (pf *PageFilter) CSS(host string, words map[string]bool) string {
 			b.WriteByte('\n')
 		}
 	}
-	return b.String()
+	return b.String(), g.String()
 }
 
 // pageWords collects the words of a page (class names, ids and anything else that looks like

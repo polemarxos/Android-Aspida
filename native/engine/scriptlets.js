@@ -105,6 +105,7 @@
 
   // ---- Advanced hiding (#?#, #$?#): selectors with :has-text(), :contains(), :upward(),
   // :matches-css(), :min-text-length(), :xpath() and :has()/:not() around them.
+  var GENERIC_DELAY = 300;
   var PROC = ['has-text', 'contains', '-abp-contains', 'upward', 'matches-css', 'matches-css-before',
     'matches-css-after', 'min-text-length', 'xpath', 'has', '-abp-has', 'not', 'if', 'if-not', 'nth-ancestor', 'matches-attr', 'matches-path'];
   function textRe(arg) {
@@ -581,6 +582,12 @@
     },
     'json-prune-fetch-response': function (a) { prunedFetch.push({ m: requestMatcher(a[2]), prune: makePruner(a) }); hookFetch(); },
     'json-prune-xhr-response': function (a) { xhrPrune.push({ m: requestMatcher(a[2]), prune: makePruner(a) }); hookXhr(); },
+    'aspida-generic': function () {
+      // Switch on the hiding rules for every site once the page has started (as uBlock does).
+      function on() { var st = D.getElementById('aspida-g'); if (st) st.media = 'all'; }
+      if (D.readyState === 'loading') D.addEventListener('DOMContentLoaded', function () { setTimeout(on, GENERIC_DELAY); });
+      else setTimeout(on, GENERIC_DELAY);
+    },
     'aspida-hide': function (a) {
       var sel = a[0], action = a[1] || 'hide', css = a[2] || '';
       watch(function () { select(sel, D).forEach(function (el) { hideEl(el, action, css); }); }, true);
