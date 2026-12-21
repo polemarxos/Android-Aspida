@@ -129,9 +129,9 @@ object Store {
         get() = bool("adblock", true)
         set(v) = setBool("adblock", v)
 
-    var sniBlock: Boolean
-        get() = bool("sni", true)
-        set(v) = setBool("sni", v)
+    /** Ad servers in encrypted connections (by name, no certificate): always follows Ad Blocking. */
+    val sniBlock: Boolean
+        get() = adBlock
 
     var blockQuic: Boolean
         get() = bool("blockQuic", false)

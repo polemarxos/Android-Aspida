@@ -202,15 +202,10 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
                 }
             }
             TextButton(onClick = { onTab(Tab.VPN) }) { Text(if (hasConfigs) "VPN settings" else "Add a WireGuard server") }
-            SwitchRow("Ad blocking", "In all apps and browsers", Store.adBlock) {
+            SwitchRow("Ad Blocking", "In all apps and browsers", Store.adBlock) {
                 Store.adBlock = it
                 Control.applyOptions()
             }
-            SwitchRow(
-                "HTTPS ad blocking",
-                "Also in encrypted connections",
-                Store.sniBlock, enabled = Store.adBlock,
-            ) { Store.sniBlock = it; Control.applyOptions() }
             SwitchRow(
                 "Local Network Protection",
                 if (Store.localProtection) "Local devices reachable only on trusted Wi-Fi" else "Local devices reachable on every network",

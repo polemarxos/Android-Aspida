@@ -133,7 +133,7 @@ fun AdBlockScreen() {
         }
 
         SectionCard {
-            SwitchRow("Ad blocking", "${NumberFormat.getIntegerInstance().format(total)} blocked servers", adBlock) {
+            SwitchRow("Ad Blocking", "${NumberFormat.getIntegerInstance().format(total)} blocked servers", adBlock) {
                 Store.adBlock = it; Control.applyOptions()
             }
         }

@@ -1,5 +1,9 @@
 # Changes
 
+## 1.6.5
+- **Simpler Home screen**: the "HTTPS ad blocking" switch is gone. Blocking ad servers in encrypted connections now simply follows the **Ad Blocking** switch (it never needed the certificate).
+- "Ad blocking" is now written "Ad Blocking".
+
 ## 1.6.4
 - **Block lists now match uBlock Origin's**, in the same groups:
   - **Built-in**: uBlock filters (ads, privacy, bad sites, quick fixes, fixes for broken pages);
