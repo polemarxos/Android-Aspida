@@ -40,6 +40,12 @@ func init() {
 		"json-prune-fetch-response":        {"json-prune-fetch-response"},
 		"json-prune-xhr-response":          {"json-prune-xhr-response"},
 		"remove-class":                     {"rc", "remove-class"},
+		"aspida-hide":                      {"aspida-hide"},
+		"hide-in-shadow-dom":               {"hide-in-shadow-dom"},
+		"noeval":                           {"noeval", "noeval.js", "silent-noeval", "noeval-silent"},
+		"nowebrtc":                         {"nowebrtc", "nowebrtc.js", "nowrtc"},
+		"nobab":                            {"nobab", "nobab.js", "bab-defuser", "prevent-bab", "nobab2", "nofab", "nofab.js", "fuckadblock.js-3.2.0"},
+		"popads-dummy":                     {"popads-dummy", "popads-dummy.js", "popads.net", "popads.net.js"},
 		"remove-attr":                      {"ra", "remove-attr"},
 		"set-attr":                         {"set-attr"},
 		"remove-cookie":                    {"cookie-remover", "remove-cookie"},
@@ -178,6 +184,11 @@ func (pf *PageFilter) addScriptlet(domains, body string, exception, ubo bool) {
 		}
 		return
 	}
+	pf.addCall(domains, call, exception)
+}
+
+// addCall stores one page-script call for some sites (or every site), or an exception for it.
+func (pf *PageFilter) addCall(domains, call string, exception bool) {
 	if exception {
 		for _, d := range splitDomains(domains) {
 			if pf.scriptExcept[d] == nil {
@@ -289,4 +300,55 @@ func wildcardNames(host string) []string {
 		}
 	}
 	return out
+}
+
+// addProcedural stores an advanced hiding rule (#?#, #$?#, or ## with :has-text() and the like),
+// done in the page by the page script. Rules for every site are skipped (too costly everywhere).
+func (pf *PageFilter) addProcedural(domains, sel, action, css string, exception bool) {
+	if domains == "" || strings.HasPrefix(domains, "~") && !strings.Contains(domains, ",") && false {
+		pf.skip("hide: advanced, for every site")
+		return
+	}
+	only := true
+	for _, d := range splitDomains(domains) {
+		if !strings.HasPrefix(d, "~") {
+			only = false
+		}
+	}
+	if only {
+		pf.skip("hide: advanced, for every site")
+		return
+	}
+	for _, m := range []string{":watch-attr(", ":others(", ":matches-prop(", ":remove-attr(", ":remove-class(", ":-ext-", ":matches-media(", ":shadow(", "+js("} {
+		if strings.Contains(sel, m) {
+			pf.skip("hide: advanced, " + strings.Trim(m, ":(") + " (not supported)")
+			return
+		}
+	}
+	b, _ := json.Marshal([]string{"aspida-hide", sel, action, css})
+	if !exception {
+		pf.Hides++
+	}
+	pf.addCall(domains, string(b), exception)
+}
+
+// bracesOutside tells whether s has { or } outside quotes (inside quotes they are just text).
+func bracesOutside(s string) bool {
+	q := byte(0)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case q != 0:
+			if c == '\\' {
+				i++
+			} else if c == q {
+				q = 0
+			}
+		case c == '"' || c == '\'':
+			q = c
+		case c == '{' || c == '}':
+			return true
+		}
+	}
+	return false
 }

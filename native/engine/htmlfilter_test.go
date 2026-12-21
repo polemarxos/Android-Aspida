@@ -32,3 +32,21 @@ func TestHTMLFilter(t *testing.T) {
 		t.Fatalf("quotes: %+v", r)
 	}
 }
+
+func TestHTMLContains(t *testing.T) {
+	for _, c := range []struct {
+		rule, page, gone string
+	}{
+		{`script:contains(consentKnown)`, `<p>a</p><script>var consentKnown=1</script><script>ok()</script>`, "consentKnown"},
+		{`script:contains(/detect-?message/i)`, `<script>show("Detect-Message")</script><script>ok()</script>`, "Detect-Message"},
+	} {
+		r := parseHTMLRule(c.rule)
+		if r == nil {
+			t.Fatal("not understood: " + c.rule)
+		}
+		out, n := filterHTML([]byte(c.page), []*htmlRule{r})
+		if n != 1 || strings.Contains(string(out), c.gone) || !strings.Contains(string(out), "ok()") {
+			t.Errorf("%s: %d removed, %s", c.rule, n, out)
+		}
+	}
+}

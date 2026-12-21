@@ -102,6 +102,160 @@
     return roots;
   }
 
+
+  // ---- Advanced hiding (#?#, #$?#): selectors with :has-text(), :contains(), :upward(),
+  // :matches-css(), :min-text-length(), :xpath() and :has()/:not() around them.
+  var PROC = ['has-text', 'contains', '-abp-contains', 'upward', 'matches-css', 'matches-css-before',
+    'matches-css-after', 'min-text-length', 'xpath', 'has', '-abp-has', 'not', 'if', 'if-not', 'nth-ancestor', 'matches-attr', 'matches-path'];
+  function textRe(arg) {
+    var m = /^\/(.*)\/([a-z]*)$/.exec(arg);
+    if (m) { try { return new RegExp(m[1], m[2]); } catch (e) { return null; } }
+    arg = arg.replace(/^(["'])(.*)\1$/, '$2');
+    return new RegExp(arg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  }
+  // Finds the first procedural pseudo-class at the top level of a selector.
+  function findProc(sel) {
+    var depth = 0, q = '';
+    for (var i = 0; i < sel.length; i++) {
+      var ch = sel[i];
+      if (q) { if (ch === '\\') i++; else if (ch === q) q = ''; continue; }
+      if (ch === '"' || ch === "'") { q = ch; continue; }
+      if (ch === '\\') { i++; continue; }
+      if (ch === '(' || ch === '[') depth++;
+      else if (ch === ')' || ch === ']') depth--;
+      else if (ch === ':' && depth === 0) {
+        var m = /^:([-a-z]+)\(/.exec(sel.slice(i));
+        if (m && PROC.indexOf(m[1]) >= 0) {
+          var name = m[1], start = i + m[0].length, d = 1, qq = '';
+          for (var j = start; j < sel.length; j++) {
+            var c = sel[j];
+            if (qq) { if (c === '\\') j++; else if (c === qq) qq = ''; continue; }
+            if (c === '"' || c === "'") { qq = c; continue; }
+            if (c === '\\') { j++; continue; }
+            if (c === '(') d++;
+            else if (c === ')' && --d === 0) break;
+          }
+          if (name === 'has' || name === '-abp-has' || name === 'not' || name === 'if' || name === 'if-not') {
+            // plain CSS inside: leave it to the browser
+            if (findProc(sel.slice(start, j)) < 0 && name !== 'if' && name !== 'if-not') continue;
+          }
+          return i;
+        }
+      }
+    }
+    return -1;
+  }
+  function cssAll(root, sel) {
+    try {
+      if (root === D) return Array.prototype.slice.call(D.querySelectorAll(sel));
+      return Array.prototype.slice.call(root.querySelectorAll(/^:scope\b/.test(sel) ? sel : ':scope ' + sel));
+    } catch (e) { return null; }
+  }
+  // select(sel, root): elements matching an advanced selector (root = D or an element).
+  function select(sel, root) {
+    sel = sel.trim();
+    var i = findProc(sel);
+    if (i < 0) return cssAll(root, sel) || [];
+    var head = sel.slice(0, i).trim(), m = /^:([-a-z]+)\(/.exec(sel.slice(i));
+    var name = m[1], start = i + m[0].length, d = 1, j = start, qq = '';
+    for (; j < sel.length; j++) {
+      var c = sel[j];
+      if (qq) { if (c === '\\') j++; else if (c === qq) qq = ''; continue; }
+      if (c === '"' || c === "'") { qq = c; continue; }
+      if (c === '\\') { j++; continue; }
+      if (c === '(') d++; else if (c === ')' && --d === 0) break;
+    }
+    var arg = sel.slice(start, j), rest = sel.slice(j + 1);
+    if (!head || /[>+~\s]$/.test(head)) head += '*';
+    var els = cssAll(root, head);
+    if (!els) return [];
+    var out = [];
+    els.forEach(function (el) {
+      var r = applyProc(name, arg, el);
+      if (r === true) out.push(el); else if (r && r.nodeType === 1) out.push(r);
+    });
+    if (!rest.trim()) return uniq(out);
+    var res = [];
+    if (/^\s*[>+~]/.test(rest) || /^\s/.test(rest)) {
+      out.forEach(function (el) { chain(el, rest).forEach(function (x) { res.push(x); }); });
+    } else {
+      // more on the same element: "x:has-text(a):upward(2)", "x:has-text(a).y > z"
+      out.forEach(function (el) { chain(el, rest).forEach(function (x) { res.push(x); }); });
+    }
+    return uniq(res);
+  }
+  // chain applies what follows an element in a selector: more pseudo-classes, classes, then
+  // combinators to go on from there.
+  function chain(el, rest) {
+    if (!rest.trim()) return [el];
+    if (/^\s*[>+~]/.test(rest) || /^\s/.test(rest)) {
+      var t = rest.trim();
+      if (/^[+~]/.test(t)) {
+        var p = el.parentElement; if (!p) return [];
+        return select(':scope > :nth-child(' + (Array.prototype.indexOf.call(p.children, el) + 1) + ') ' + t, p);
+      }
+      return select(t, el);
+    }
+    var i = findProc(rest);
+    if (i !== 0) {
+      // plain part first ("." classes, [attrs], :not(...)): check it on this element
+      var cut = i < 0 ? rest.search(/[\s>+~]/) : i;
+      if (cut < 0) cut = rest.length;
+      var plain = rest.slice(0, cut);
+      try { if (!el.matches(plain)) return []; } catch (e) { return []; }
+      return chain(el, rest.slice(cut));
+    }
+    var m = /^:([-a-z]+)\(/.exec(rest), d = 1, j = m[0].length, qq = '';
+    for (; j < rest.length; j++) {
+      var c = rest[j];
+      if (qq) { if (c === '\\') j++; else if (c === qq) qq = ''; continue; }
+      if (c === '"' || c === "'") { qq = c; continue; }
+      if (c === '\\') { j++; continue; }
+      if (c === '(') d++; else if (c === ')' && --d === 0) break;
+    }
+    var r = applyProc(m[1], rest.slice(m[0].length, j), el);
+    if (r === true) return chain(el, rest.slice(j + 1));
+    if (r && r.nodeType === 1) return chain(r, rest.slice(j + 1));
+    return [];
+  }
+  function uniq(a) { return a.filter(function (x, k) { return x && a.indexOf(x) === k; }); }
+  function applyProc(name, arg, el) {
+    switch (name) {
+      case 'has-text': case 'contains': case '-abp-contains':
+        var re = textRe(arg); return !!re && re.test(el.textContent || '');
+      case 'min-text-length': return (el.textContent || '').length >= parseInt(arg, 10);
+      case 'matches-css': case 'matches-css-before': case 'matches-css-after':
+        var k = arg.indexOf(':'); if (k < 0) return false;
+        var prop = arg.slice(0, k).trim(), want = arg.slice(k + 1).trim();
+        var st = W.getComputedStyle(el, name === 'matches-css' ? null : name === 'matches-css-before' ? '::before' : '::after');
+        var v = st ? st.getPropertyValue(prop) : '';
+        var r2 = /^\/.*\/[a-z]*$/.test(want) ? textRe(want) : new RegExp('^' + want.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$');
+        return !!r2 && r2.test(v);
+      case 'upward': case 'nth-ancestor':
+        if (/^\d+$/.test(arg.trim())) { var n = parseInt(arg, 10), e = el; while (n-- > 0 && e) e = e.parentElement; return e || false; }
+        try { return el.parentElement ? el.parentElement.closest(arg) || false : false; } catch (x) { return false; }
+      case 'xpath':
+        try { var it = D.evaluate(arg, el, null, 7, null); return it.snapshotLength ? it.snapshotItem(0) : false; } catch (x) { return false; }
+      case 'has': case '-abp-has': case 'if':
+        var a2 = arg.trim(); return select(/^[>+~]/.test(a2) ? ':scope ' + a2 : a2, el).length > 0;
+      case 'not': case 'if-not':
+        var a3 = arg.trim();
+        if (/^[>+~]/.test(a3)) return select(':scope ' + a3, el).length === 0;
+        return select(a3, el.parentElement || D).indexOf(el) < 0;
+      case 'matches-attr':
+        var parts = arg.split('='), an = textRe(parts[0].replace(/^"|"$/g, '')), av = parts.length > 1 ? textRe(parts.slice(1).join('=').replace(/^"|"$/g, '')) : null;
+        for (var q = 0; q < el.attributes.length; q++) { var at = el.attributes[q]; if (an && an.test(at.name) && (!av || av.test(at.value))) return true; }
+        return false;
+      case 'matches-path':
+        var rp = textRe(arg); return !!rp && rp.test(location.pathname + location.search);
+    }
+    return false;
+  }
+  function hideEl(el, action, css) {
+    if (action === 'remove') { el.remove(); return; }
+    if (action === 'style') { el.style.cssText += ';' + css; return; }
+    el.style.setProperty('display', 'none', 'important');
+  }
   function nowValue(v) {
     return String(v).replace('$now$', String(Date.now())).replace('$currentDate$', String(Date()))
       .replace('$currentISODate$', new Date().toISOString());
@@ -427,6 +581,52 @@
     },
     'json-prune-fetch-response': function (a) { prunedFetch.push({ m: requestMatcher(a[2]), prune: makePruner(a) }); hookFetch(); },
     'json-prune-xhr-response': function (a) { xhrPrune.push({ m: requestMatcher(a[2]), prune: makePruner(a) }); hookXhr(); },
+    'aspida-hide': function (a) {
+      var sel = a[0], action = a[1] || 'hide', css = a[2] || '';
+      watch(function () { select(sel, D).forEach(function (el) { hideEl(el, action, css); }); }, true);
+    },
+    'hide-in-shadow-dom': function (a) {
+      var sel = a[0]; if (!sel) return;
+      function walk(root) {
+        var all = root.querySelectorAll('*');
+        for (var i = 0; i < all.length; i++) {
+          var sr = all[i].shadowRoot;
+          if (sr) {
+            try { sr.querySelectorAll(sel).forEach(function (el) { el.style.setProperty('display', 'none', 'important'); }); } catch (e) { }
+            walk(sr);
+          }
+        }
+      }
+      watch(function () { walk(D); }, true);
+      setInterval(function () { walk(D); }, 1500);
+    },
+    'noeval': function () {
+      var f = function () { };
+      define(W, 'eval', { value: f, writable: true });
+    },
+    'nowebrtc': function () {
+      ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection'].forEach(function (n) {
+        if (!W[n]) return;
+        var dummy = function () { this.close = function () { }; this.createDataChannel = function () { return {}; };
+          this.createOffer = function () { return Promise.reject(new Error('WebRTC off')); }; this.addEventListener = function () { }; };
+        define(W, n, { value: dummy, writable: true });
+      });
+    },
+    'nobab': function () {
+      // BlockAdBlock / FuckAdBlock: always report "no ad blocker".
+      var Fake = function () { };
+      Fake.prototype.onDetected = function () { return this; };
+      Fake.prototype.onNotDetected = function (fn) { try { fn(); } catch (e) { } return this; };
+      Fake.prototype.on = function (detected, fn) { if (!detected) try { fn(); } catch (e) { } return this; };
+      Fake.prototype.check = function () { return false; };
+      Fake.prototype.emitEvent = Fake.prototype.clearEvent = Fake.prototype.setOption = function () { return this; };
+      ['BlockAdBlock', 'FuckAdBlock', 'SniffAdBlock'].forEach(function (n) { define(W, n, { value: Fake, writable: true }); });
+      ['blockAdBlock', 'fuckAdBlock', 'sniffAdBlock'].forEach(function (n) { define(W, n, { value: new Fake(), writable: true }); });
+    },
+    'popads-dummy': function () {
+      define(W, 'PopAds', { value: {}, writable: false });
+      define(W, 'popns', { value: {}, writable: false });
+    },
     'remove-class': function (a) {
       var classes = (a[0] || '').split('|').filter(Boolean);
       if (!classes.length) return;

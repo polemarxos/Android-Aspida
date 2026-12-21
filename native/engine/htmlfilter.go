@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -14,6 +15,7 @@ type htmlRule struct {
 	text  string // the rule (for exceptions)
 	tag   string
 	attrs [][2]string
+	res   []*regexp.Regexp // :contains(/regex/) on the content
 }
 
 func parseHTMLRule(body string) *htmlRule {
@@ -27,6 +29,44 @@ func parseHTMLRule(body string) *htmlRule {
 		return nil
 	}
 	for i < len(body) {
+		// uBlock / AdGuard: ":contains(text)" or ":contains(/regex/)" on the element's content.
+		if strings.HasPrefix(body[i:], ":contains(") || strings.HasPrefix(body[i:], ":has-text(") {
+			start := i + strings.IndexByte(body[i:], '(') + 1
+			depth, j := 1, start
+			for ; j < len(body) && depth > 0; j++ {
+				switch body[j] {
+				case '\\':
+					j++
+				case '(':
+					depth++
+				case ')':
+					depth--
+				}
+			}
+			if depth != 0 {
+				return nil
+			}
+			arg := body[start : j-1]
+			if len(arg) > 1 && arg[0] == '/' && strings.LastIndexByte(arg, '/') > 0 {
+				k := strings.LastIndexByte(arg, '/')
+				expr, flags := arg[1:k], arg[k+1:]
+				if strings.Contains(flags, "i") {
+					expr = "(?i)" + expr
+				}
+				if strings.Contains(flags, "s") {
+					expr = "(?s)" + expr
+				}
+				re, err := regexp.Compile(expr)
+				if err != nil {
+					return nil
+				}
+				r.res = append(r.res, re)
+			} else {
+				r.attrs = append(r.attrs, [2]string{"tag-content", arg})
+			}
+			i = j
+			continue
+		}
 		if body[i] != '[' {
 			return nil
 		}
@@ -144,6 +184,11 @@ func tagEnd(b []byte, i int) int {
 }
 
 func (r *htmlRule) matches(attrs map[string]string, inner []byte, whole []byte) bool {
+	for _, re := range r.res {
+		if !re.Match(inner) {
+			return false
+		}
+	}
 	for _, a := range r.attrs {
 		switch a[0] {
 		case "tag-content":

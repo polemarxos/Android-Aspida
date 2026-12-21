@@ -94,6 +94,7 @@ type netRule struct {
 	notSet      map[string]bool
 	important   bool
 	re          *regexp.Regexp // "/regular expression/" rules
+	denyAllow   []string       // denyallow=: never for requests to these servers
 }
 
 // Request describes one request seen by HTTPS filtering.
@@ -213,8 +214,18 @@ func (pf *PageFilter) addCosmetic(line string) bool {
 	switch sep {
 	case "#?#", "#@?#":
 		// Extended CSS: those that only use :has(), :is(), :not() are plain CSS for today's
-		// browsers, so they work as normal hiding rules.
-		if procedural(body) || strings.ContainsAny(body, "{}") {
+		// browsers, so they work as normal hiding rules; the rest run in the page.
+		if procedural(body) {
+			if sel, decl, ok := uboStyle(body); ok {
+				pf.addProcedural(domains, sel, "style", decl, sep == "#@?#")
+			} else if strings.HasSuffix(body, ":remove()") {
+				pf.addProcedural(domains, strings.TrimSuffix(body, ":remove()"), "remove", "", sep == "#@?#")
+			} else {
+				pf.addProcedural(domains, body, "hide", "", sep == "#@?#")
+			}
+			return true
+		}
+		if bracesOutside(body) {
 			pf.skip("hide: advanced (" + sep + ")")
 			return true
 		}
@@ -224,7 +235,21 @@ func (pf *PageFilter) addCosmetic(line string) bool {
 			sep = "#@#"
 		}
 	case "#$?#", "#@$?#":
-		pf.skip("hide: advanced (" + sep + ")")
+		// "selector { declarations }" with an advanced selector, or "{ remove: true; }".
+		i := strings.LastIndex(body, "{")
+		if i <= 0 || !strings.HasSuffix(body, "}") {
+			pf.skip("hide: advanced (" + sep + ")")
+			return true
+		}
+		sel, decl := strings.TrimSpace(body[:i]), strings.TrimSpace(body[i+1:len(body)-1])
+		action := "style"
+		if strings.Contains(decl, "remove:") {
+			action, decl = "remove", ""
+		}
+		if !procedural(sel) && action == "style" && sep == "#$?#" {
+			return pf.addCosmetic(domains + "#$#" + sel + " { " + decl + " }")
+		}
+		pf.addProcedural(domains, sel, action, decl, sep == "#@$?#")
 		return true
 	case "#%#", "#@%#":
 		pf.addScriptlet(domains, body, sep == "#@%#", false)
@@ -256,6 +281,14 @@ func (pf *PageFilter) addCosmetic(line string) bool {
 		return true
 	}
 	// uBlock: "selector:style(declarations)" is CSS injection, "selector:remove()" is hiding.
+	if sel, decl, ok := uboStyle(body); ok && procedural(sel) && !strings.Contains(decl, "url(") {
+		pf.addProcedural(domains, sel, "style", decl, sep == "#@#")
+		return true
+	}
+	if strings.HasSuffix(body, ":remove()") && procedural(strings.TrimSuffix(body, ":remove()")) {
+		pf.addProcedural(domains, strings.TrimSuffix(body, ":remove()"), "remove", "", sep == "#@#")
+		return true
+	}
 	if sel, decl, ok := uboStyle(body); ok {
 		if sep == "#@#" || domains == "" || sel == "" || procedural(sel) || strings.ContainsAny(sel+decl, "{}") || strings.Contains(decl, "url(") {
 			pf.skip("CSS injection: generic or advanced")
@@ -273,7 +306,11 @@ func (pf *PageFilter) addCosmetic(line string) bool {
 		!procedural(body[:i]) && !strings.Contains(body, "url(") && strings.Count(body, "{") == 1 {
 		return pf.addCosmetic(domains + "#$#" + strings.TrimSpace(body[:i]) + " " + body[i:])
 	}
-	if procedural(body) || strings.ContainsAny(body, "{}") {
+	if procedural(body) {
+		pf.addProcedural(domains, body, "hide", "", sep == "#@#")
+		return true
+	}
+	if bracesOutside(body) {
 		pf.skip("hide: advanced (in ##)")
 		return true
 	}
@@ -436,8 +473,14 @@ func (pf *PageFilter) addNetwork(line string) {
 				r.important = true
 			case "all":
 				r.types = tAllTypes
-			case "popup":
+			case "popup", "popunder":
 				popup = true
+			case "denyallow":
+				for _, d := range strings.Split(strings.ToLower(val), "|") {
+					if d = strings.TrimSpace(d); d != "" {
+						r.denyAllow = append(r.denyAllow, d)
+					}
+				}
 			case "redirect", "redirect-rule", "rewrite", "empty", "mp4", "inline-script", "inline-font":
 				// Blocked either way.
 			case "elemhide", "ehide", "generichide", "ghide", "specifichide", "shide", "content", "jsinject", "extension", "urlblock", "genericblock", "stealth", "network":
@@ -778,6 +821,14 @@ func (r *netRule) typeOK(q *Request) bool {
 		}
 	} else if r.types&q.Type == 0 {
 		return false
+	}
+	if len(r.denyAllow) > 0 {
+		h := strings.ToLower(q.Host)
+		for _, d := range r.denyAllow {
+			if h == d || strings.HasSuffix(h, "."+d) {
+				return false
+			}
+		}
 	}
 	return !(r.thirdParty == 1 && !q.ThirdParty || r.thirdParty == -1 && q.ThirdParty)
 }

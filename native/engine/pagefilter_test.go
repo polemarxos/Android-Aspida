@@ -263,3 +263,50 @@ func TestRegexAndStyleRules(t *testing.T) {
 		t.Fatal(css)
 	}
 }
+
+func TestProceduralRules(t *testing.T) {
+	pf := NewPageFilter()
+	for _, l := range []string{
+		"example.com#?#div.card:has-text(Sponsored)",
+		"example.com##.post:has(> span:contains(Ad)):upward(1)",
+		"example.com#$?#.box:has-text(promo) { remove: true; }",
+		"example.com##.x:has-text(/sponsor/i):style(opacity: 0 !important)",
+		"#?#.everywhere:has-text(ad)",
+		"other.com#?#.y:watch-attr(class)",
+		"example.com##[data-x^=\"{a}\"]",
+		"example.com#@?#div.card:has-text(Sponsored)",
+		"sub.example.com#?#.z:contains(promo)",
+	} {
+		pf.AddLine(l)
+	}
+	js := pf.Scripts("example.com")
+	for _, want := range []string{`".post:has(\u003e span:contains(Ad)):upward(1)","hide"`, `".box:has-text(promo)","remove"`, `".x:has-text(/sponsor/i)","style","opacity: 0 !important"`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("missing %s in %s", want, js)
+		}
+	}
+	if strings.Contains(js, "div.card") {
+		t.Error("exception ignored: " + js)
+	}
+	if strings.Contains(js, "everywhere") || strings.Contains(pf.Scripts("other.com"), "watch-attr") {
+		t.Error("generic or unsupported advanced rule sent")
+	}
+	if !strings.Contains(pf.CSS("example.com", nil), `[data-x^="{a}"]`) {
+		t.Error("braces inside quotes")
+	}
+	if !strings.Contains(pf.Scripts("sub.example.com"), "promo") {
+		t.Error("subdomain rule")
+	}
+}
+
+func TestDenyAllowAndPopunder(t *testing.T) {
+	pf := NewPageFilter()
+	pf.AddLine("*$script,3p,denyallow=gstatic.com|google.com,domain=site.example")
+	pf.AddLine("*$popunder,3p,domain=pop.example")
+	q := func(host string) *Request {
+		return &Request{URL: "https://" + host + "/x.js", Host: host, Type: tScript, ThirdParty: true, PageHost: "site.example"}
+	}
+	if !pf.Blocked(q("ads.example")) || pf.Blocked(q("www.gstatic.com")) || pf.Blocked(q("google.com")) {
+		t.Fatal("denyallow")
+	}
+}
