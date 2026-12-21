@@ -157,9 +157,11 @@ func SetHTTPS(js string) error {
 	return nil
 }
 
-// Browser services that never carry ads: passed straight through (fewer connections to open,
-// and Firefox's account service tries a fast reconnect that filtering can't take).
-var noAdHosts = map[string]bool{"cloudflare-ech.com": true, "accounts.firefox.com": true, "services.mozilla.com": true}
+// Browser services that never carry ads: passed straight through (Firefox's account service
+// tries a fast reconnect that filtering can't take). Never cloudflare-ech.com: it is the cover
+// name of encrypted hellos (ECH) to Cloudflare sites, and filtering it is what makes Firefox
+// fall back to a plain hello for the real site.
+var noAdHosts = map[string]bool{"accounts.firefox.com": true, "services.mozilla.com": true}
 
 func (c *httpsConfig) excluded(host string) bool {
 	for d := strings.ToLower(host); d != ""; {
@@ -400,6 +402,9 @@ func (c *bufConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
 type dialFunc func(ctx context.Context) (net.Conn, error)
 
+// testDial replaces direct connections in browser tests (nil in the app).
+var testDial func(ctx context.Context, dst netip.AddrPort) (net.Conn, error)
+
 // handleHTTPS takes over one browser connection to port 443.
 func (e *Engine) handleHTTPS(in net.Conn, dst netip.AddrPort, uid int, tunnel bool, f *flow) {
 	started := time.Now()
@@ -413,6 +418,9 @@ func (e *Engine) handleHTTPS(in net.Conn, dst netip.AddrPort, uid int, tunnel bo
 	dial := func(ctx context.Context) (net.Conn, error) {
 		if tunnel && e.wg != nil {
 			return e.dialTunnel(ctx, dst)
+		}
+		if testDial != nil {
+			return testDial(ctx, dst)
 		}
 		var d net.Dialer
 		return d.DialContext(ctx, "tcp", dst.String())

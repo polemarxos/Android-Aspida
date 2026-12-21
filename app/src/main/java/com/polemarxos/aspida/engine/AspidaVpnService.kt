@@ -96,6 +96,7 @@ class AspidaVpnService : VpnService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val startLock = Mutex()
+    private var lastStartAsked = 0L
     /** A rebuild is waiting for its turn: more requests until it starts are the same rebuild. */
     private val startWaiting = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -130,6 +131,11 @@ class AspidaVpnService : VpnService() {
         // Started by us, by "Always-on VPN" or after being killed: (re)build the VPN.
         Store.enabled = true
         goForeground(notification("Starting…", null))
+        // The same start asked twice at once (e.g. after an app update): build the VPN once.
+        val now = android.os.SystemClock.elapsedRealtime()
+        val repeat = now - lastStartAsked < 2_000 && _state.value !is VpnState.Off && _state.value !is VpnState.Failed
+        lastStartAsked = now
+        if (repeat) return START_STICKY
         if (requestStart()) note(if (intent == null) "started again by Android" else "started (turned on or a setting changed)")
         return START_STICKY
     }

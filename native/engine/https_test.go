@@ -273,7 +273,10 @@ func mustCfg(t *testing.T, caCert string, site *testSite) string {
 
 func TestNoAdHostsPass(t *testing.T) {
 	c := &httpsConfig{exclude: map[string]bool{}}
-	for _, h := range []string{"cloudflare-ech.com", "api.accounts.firefox.com", "sync-1-us-west1-g.sync.services.mozilla.com"} {
+	if c.excluded("cloudflare-ech.com") {
+		t.Fatal("cloudflare-ech.com must be filtered (ECH fallback)")
+	}
+	for _, h := range []string{"api.accounts.firefox.com", "sync-1-us-west1-g.sync.services.mozilla.com"} {
 		if !c.excluded(h) {
 			t.Error(h)
 		}

@@ -5,7 +5,7 @@
 - **Mobile data that doesn't tell its packet size**: Aspida now assumes a safe size (1280), so the tunnel can't stall with "message too long".
 - **Home: "Keep Aspida running"** when battery saving can stop Aspida, with an Allow button.
 - Turning Aspida on (or changing a setting) while a restart was already waiting no longer builds the VPN twice.
-- Browser services that never carry ads (Firefox's encryption check, Firefox account and sync) go straight through instead of being filtered.
+- Firefox account and sync connections (no ads) go straight through instead of being filtered.
 - Debug log: the same problem repeated is shown once with a count; open connections are broken down (finished, stopped by Aspida).
 
 ## 1.6.0
