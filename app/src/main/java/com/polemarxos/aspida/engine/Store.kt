@@ -262,9 +262,6 @@ object Store {
     fun setListTag(id: String, etag: String, modified: String) {
         p.edit().putString("listEtag.$id", etag).putString("listModified.$id", modified).apply()
     }
-    /** The address a downloaded list came from. */
-    fun listUrl(id: String): String = sp.getString("listUrl.$id", "") ?: ""
-    fun setListUrl(id: String, url: String) { p.edit().putString("listUrl.$id", url).apply() }
 
     private fun lines(key: String) = (sp.getString(key, "") ?: "").lines().map { it.trim() }.filter { it.isNotEmpty() }
     private fun setLines(key: String, v: List<String>) {

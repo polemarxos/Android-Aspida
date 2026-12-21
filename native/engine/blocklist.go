@@ -159,11 +159,8 @@ func (b *Blocklist) AddLine(line string) {
 func (b *Blocklist) AddReader(r io.Reader) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
-	var g listGate
 	for sc.Scan() {
-		if g.use(sc.Text()) {
-			b.AddLine(sc.Text())
-		}
+		b.AddLine(sc.Text())
 	}
 }
 

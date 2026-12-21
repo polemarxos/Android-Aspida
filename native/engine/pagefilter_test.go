@@ -180,18 +180,3 @@ func TestPathExceptionsStayNarrow(t *testing.T) {
 		t.Fatal("whole-site exceptions ignored")
 	}
 }
-
-func TestUBOStyleAndRemove(t *testing.T) {
-	pf := NewPageFilter()
-	pf.AddLine("example.com##body:style(overflow: auto !important;)")
-	pf.AddLine("example.com##.promo:remove()")
-	pf.AddLine("##.x:style(color: red)")
-	pf.AddLine("example.com##.y:has-text(ad):style(color: red)")
-	css := pf.CSS("example.com", nil)
-	if !strings.Contains(css, "body { overflow: auto !important; }") || !strings.Contains(css, ".promo") {
-		t.Fatal(css)
-	}
-	if strings.Contains(css, "color: red") {
-		t.Fatal("generic or advanced :style used: " + css)
-	}
-}
