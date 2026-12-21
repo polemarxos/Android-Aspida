@@ -536,6 +536,7 @@ func (e *Engine) outbound(pkt []byte) {
 		// Outside the tunnel, on a network without IPv6: refuse at once instead of trying.
 		diag.v6Refused.Add(1)
 		e.refuse(&p, nil)
+		f.closing.Store(true)
 		return
 	}
 
@@ -545,10 +546,12 @@ func (e *Engine) outbound(pkt []byte) {
 			Log.add(Event{UID: f.uid, Kind: kindOf(p.proto), Host: e.nameOf(p.dst), Addr: p.dst.String(), Port: int(p.dport), Act: ActFirewall})
 		}
 		e.refuse(&p, nil)
+		f.closing.Store(true) // stopped: leaves the table soon
 		return
 	}
 	if f.blocked != 0 {
 		e.refuse(&p, nil)
+		f.closing.Store(true)
 		return
 	}
 	if p.proto == protoTCP && !f.sniDone && len(p.payload) > 0 {
@@ -637,6 +640,9 @@ func (e *Engine) outbound(pkt []byte) {
 // refuse drops a packet; TCP gets a reset so the app stops at once. For a connection that had
 // already started (f != nil), the network side is reset too.
 func (e *Engine) refuse(p *packet, f *flow) {
+	if f != nil {
+		f.closing.Store(true) // stopped: leaves the table soon
+	}
 	if p.proto == protoUDP {
 		if r := buildUnreachable(p); r != nil {
 			diag.unreachableSent.Add(1)
@@ -817,6 +823,18 @@ func (e *Engine) nameOf(a netip.Addr) string {
 	return e.names[a]
 }
 
+// sweepFlows removes finished and idle connections from the table.
+func (e *Engine) sweepFlows(now int64) {
+	e.flowsMu.Lock()
+	for k, f := range e.flows {
+		idle := now - f.last.Load()
+		if f.closing.Load() && idle > 30 || k.proto == protoUDP && idle > 180 || idle > 1800 {
+			delete(e.flows, k)
+		}
+	}
+	e.flowsMu.Unlock()
+}
+
 func (e *Engine) sweeper() {
 	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
@@ -827,14 +845,7 @@ func (e *Engine) sweeper() {
 		case <-t.C:
 		}
 		now := time.Now().Unix()
-		e.flowsMu.Lock()
-		for k, f := range e.flows {
-			idle := now - f.last.Load()
-			if f.closing.Load() && idle > 30 || k.proto == protoUDP && idle > 180 || idle > 1800 {
-				delete(e.flows, k)
-			}
-		}
-		e.flowsMu.Unlock()
+		e.sweepFlows(now)
 		e.natMu.Lock()
 		for k, n := range e.nat {
 			if now-n.at > 120 {

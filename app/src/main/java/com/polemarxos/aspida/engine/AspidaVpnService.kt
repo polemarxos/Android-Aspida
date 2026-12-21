@@ -96,6 +96,20 @@ class AspidaVpnService : VpnService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val startLock = Mutex()
+    /** A rebuild is waiting for its turn: more requests until it starts are the same rebuild. */
+    private val startWaiting = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Builds the VPN again (once, however many requests come at the same moment). */
+    private fun requestStart(): Boolean {
+        if (startWaiting.getAndSet(true)) return false
+        scope.launch {
+            startLock.withLock {
+                startWaiting.set(false)
+                startVpn()
+            }
+        }
+        return true
+    }
     private var pollJob: Job? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     private var pkgReceiver: BroadcastReceiver? = null
@@ -116,8 +130,7 @@ class AspidaVpnService : VpnService() {
         // Started by us, by "Always-on VPN" or after being killed: (re)build the VPN.
         Store.enabled = true
         goForeground(notification("Starting…", null))
-        note(if (intent == null) "started again by Android" else "started (turned on or a setting changed)")
-        scope.launch { startLock.withLock { startVpn() } }
+        if (requestStart()) note(if (intent == null) "started again by Android" else "started (turned on or a setting changed)")
         return START_STICKY
     }
 
@@ -293,7 +306,7 @@ class AspidaVpnService : VpnService() {
         wgLastRestart = now
         wgLastCheck = 0L
         note("WireGuard: $why, reconnecting")
-        scope.launch { startLock.withLock { startVpn() } }
+        requestStart()
     }
 
     // ---- Network changes ----
@@ -448,7 +461,11 @@ class AspidaVpnService : VpnService() {
         val name = if (!wifi) null else Tunnel.cleanSsid((caps?.transportInfo as? WifiInfo)?.ssid) ?: legacySsid()
         Tunnel.ssid = if (wifi && name == null && net == followed) Tunnel.ssid else name
         val lp = cm.getLinkProperties(net)
-        val mtu = lp?.mtu ?: 0
+        // Mobile data that doesn't tell its MTU: assume the smallest common one (1280), so tunnel
+        // packets always fit ("message too long" otherwise). Wi-Fi is nearly always 1500.
+        val reported = lp?.mtu ?: 0
+        val mtu = if (reported <= 0 && !wifi) 1280 else reported
+        Tunnel.pathMtuGuessed = reported <= 0 && !wifi
         val v6 = hasIpv6(lp)
         val changed = mtu != Tunnel.pathMtu || v6 != Tunnel.networkIpv6
         Tunnel.pathMtu = mtu
@@ -514,7 +531,7 @@ class AspidaVpnService : VpnService() {
         val st = _state.value as? VpnState.On ?: return
         if ((st.tunnel != null) != Tunnel.wanted()) {
             note("rebuilt: tunnel ${if (Tunnel.wanted()) "on" else "off"} (automatic mode)")
-            scope.launch { startLock.withLock { startVpn() } }
+            requestStart()
         }
     }
 

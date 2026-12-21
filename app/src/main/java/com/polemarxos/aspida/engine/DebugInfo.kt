@@ -27,7 +27,7 @@ object DebugInfo {
         appendLine("protection on: ${Store.enabled}, start with phone: ${Store.startOnBoot}")
         val started = AspidaVpnService.debugLastStart
         appendLine("VPN built ${AspidaVpnService.debugStarts}x (network changes: ${AspidaVpnService.debugNetworkRestarts}), last at ${if (started > 0) time.format(Date(started)) else "-"}")
-        appendLine("VPN MTU: ${AspidaVpnService.debugMtu}, network MTU: ${Tunnel.pathMtu.takeIf { it > 0 } ?: "unknown"}, IPv6 used: ${AspidaVpnService.debugIpv6}, network has IPv6: ${AspidaVpnService.debugNetworkIpv6}")
+        appendLine("VPN MTU: ${AspidaVpnService.debugMtu}, network MTU: ${if (Tunnel.pathMtuGuessed) "unknown (${Tunnel.pathMtu} assumed)" else Tunnel.pathMtu.takeIf { it > 0 } ?: "unknown"}, IPv6 used: ${AspidaVpnService.debugIpv6}, network has IPv6: ${AspidaVpnService.debugNetworkIpv6}")
         val battery = runCatching { ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName) }.getOrNull()
         appendLine("battery restriction off: $battery")
         appendLine()

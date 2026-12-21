@@ -44,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -125,6 +126,21 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
                     Text(f.message, color = MaterialTheme.colorScheme.onErrorContainer)
                 }
             }
+        }
+
+        // Battery saving (HyperOS especially) can stop Aspida in the background.
+        var batteryFree by remember { mutableStateOf(true) }
+        val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+        DisposableEffect(lifecycle) {
+            val pm = ctx.getSystemService(android.os.PowerManager::class.java)
+            val check = { batteryFree = runCatching { pm.isIgnoringBatteryOptimizations(ctx.packageName) }.getOrDefault(true) }
+            check()
+            val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) check() }
+            lifecycle.lifecycle.addObserver(obs)
+            onDispose { lifecycle.lifecycle.removeObserver(obs) }
+        }
+        if (Store.enabled && !batteryFree && !tick.let { Store.batteryHintHidden }) {
+            BatteryHint(onAllow = { askBatteryExemption(ctx) }, onHide = { Store.batteryHintHidden = true })
         }
 
         val https by HttpsFilter.state.collectAsState()
@@ -334,6 +350,27 @@ fun BlockedRow(e: LogEntry) {
 }
 
 /** Home: page filtering blocks many more ads in browsers, but needs a one-time setup. */
+@Composable
+private fun BatteryHint(onAllow: () -> Unit, onHide: () -> Unit) {
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        shape = RoundedCornerShape(20.dp),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Keep Aspida running", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            Text(
+                "Battery saving can stop Aspida in the background, and then you're not protected. Allow Aspida to run without battery limits.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+            Row {
+                TextButton(onClick = onAllow) { Text("Allow") }
+                TextButton(onClick = onHide) { Text("Not now") }
+            }
+        }
+    }
+}
+
 @Composable
 private fun HttpsHint(onOpen: () -> Unit, onHide: () -> Unit) {
     Card(

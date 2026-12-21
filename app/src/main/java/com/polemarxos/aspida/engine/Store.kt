@@ -148,6 +148,9 @@ object Store {
         set(v) = setBool("blockDoh", v)
 
     /** "Not now" on Home's hint about page filtering. */
+    var batteryHintHidden: Boolean
+        get() = bool("batteryHintHidden", false)
+        set(v) = setBool("batteryHintHidden", v)
     var httpsHintHidden: Boolean
         get() = bool("httpsHintHidden", false)
         set(v) = setBool("httpsHintHidden", v)

@@ -253,7 +253,7 @@ private fun openXiaomiAutostart(ctx: Context) {
 }
 
 @SuppressLint("BatteryLife")
-private fun askBatteryExemption(ctx: Context) {
+internal fun askBatteryExemption(ctx: Context) {
     try {
         ctx.startActivity(
             Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))

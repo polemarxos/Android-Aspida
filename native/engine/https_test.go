@@ -270,3 +270,27 @@ func mustCfg(t *testing.T, caCert string, site *testSite) string {
 		"roots": []string{site.caPEM}, "exclude": nil})
 	return string(b)
 }
+
+func TestNoAdHostsPass(t *testing.T) {
+	c := &httpsConfig{exclude: map[string]bool{}}
+	for _, h := range []string{"cloudflare-ech.com", "api.accounts.firefox.com", "sync-1-us-west1-g.sync.services.mozilla.com"} {
+		if !c.excluded(h) {
+			t.Error(h)
+		}
+	}
+	if c.excluded("www.mozilla.org") || c.excluded("example.com") {
+		t.Fatal("too wide")
+	}
+}
+
+func TestProblemsCounted(t *testing.T) {
+	d := &diagStats{}
+	for i := 0; i < 5; i++ {
+		d.problem("site %s not filtered", "a.example")
+	}
+	d.problem("other")
+	l := d.problemLines()
+	if len(l) != 2 || !strings.Contains(l[0], "a.example not filtered (5 times)") {
+		t.Fatal(l)
+	}
+}

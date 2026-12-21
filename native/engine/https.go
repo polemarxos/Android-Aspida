@@ -157,9 +157,13 @@ func SetHTTPS(js string) error {
 	return nil
 }
 
+// Browser services that never carry ads: passed straight through (fewer connections to open,
+// and Firefox's account service tries a fast reconnect that filtering can't take).
+var noAdHosts = map[string]bool{"cloudflare-ech.com": true, "accounts.firefox.com": true, "services.mozilla.com": true}
+
 func (c *httpsConfig) excluded(host string) bool {
 	for d := strings.ToLower(host); d != ""; {
-		if c.exclude[d] {
+		if c.exclude[d] || noAdHosts[d] {
 			return true
 		}
 		i := strings.IndexByte(d, '.')

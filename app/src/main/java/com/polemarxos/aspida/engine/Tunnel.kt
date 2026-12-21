@@ -8,6 +8,8 @@ object Tunnel {
     @Volatile var ssid: String? = null
     /** MTU of the real network (0: unknown); the engine fits tunnel packets into it. */
     @Volatile var pathMtu = 0
+    /** The network didn't tell its MTU; [pathMtu] is a safe guess. */
+    @Volatile var pathMtuGuessed = false
     /** Whether the real network has IPv6 (apps that skip the tunnel can use it only then). */
     @Volatile var networkIpv6 = false
 

@@ -66,7 +66,7 @@ type diagStats struct {
 	httpFiltered                           atomic.Int64
 
 	errMu  sync.Mutex
-	errors []string // the last problems, newest last
+	errors []problemLine // the last problems, newest last
 
 	// Page filtering: how each browser connection ended up (to find where it stops).
 	stepMu   sync.Mutex
@@ -133,13 +133,42 @@ func newDiag() *diagStats {
 	return d
 }
 
+type problemLine struct {
+	at, text string
+	n        int
+}
+
+// problem records a problem; the same problem again only updates its time and count.
 func (d *diagStats) problem(format string, a ...any) {
+	text := fmt.Sprintf(format, a...)
+	now := time.Now().Format("15:04:05")
 	d.errMu.Lock()
 	defer d.errMu.Unlock()
-	d.errors = append(d.errors, time.Now().Format("15:04:05 ")+fmt.Sprintf(format, a...))
+	for i, p := range d.errors {
+		if p.text == text {
+			p.at, p.n = now, p.n+1
+			d.errors = append(append(d.errors[:i:i], d.errors[i+1:]...), p)
+			return
+		}
+	}
+	d.errors = append(d.errors, problemLine{now, text, 1})
 	if len(d.errors) > 15 {
 		d.errors = d.errors[len(d.errors)-15:]
 	}
+}
+
+func (d *diagStats) problemLines() []string {
+	d.errMu.Lock()
+	defer d.errMu.Unlock()
+	out := make([]string, 0, len(d.errors))
+	for _, p := range d.errors {
+		l := p.at + " " + p.text
+		if p.n > 1 {
+			l += fmt.Sprintf(" (%d times)", p.n)
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 // DNS answer times: a query forwarded to the real server is remembered until its answer.
@@ -235,8 +264,23 @@ func Diagnostics() string {
 	if e != nil {
 		e.flowsMu.Lock()
 		n := len(e.flows)
+		var tcp, udp, finishing, stopped int
+		for k, f := range e.flows {
+			if k.proto == protoTCP {
+				tcp++
+			} else {
+				udp++
+			}
+			if f.closing.Load() {
+				finishing++
+			}
+			if f.blocked != 0 || f.refused.Load() {
+				stopped++
+			}
+		}
 		e.flowsMu.Unlock()
 		r["open_connections"] = n
+		r["open_connections_detail"] = map[string]int{"tcp": tcp, "udp": udp, "finished_leaving_soon": finishing, "stopped_by_aspida": stopped}
 		r["ipv6"] = e.v6
 		r["mtu"] = e.mtu
 		r["engine_started"] = e.startedAt.Format("15:04:05")
@@ -244,9 +288,7 @@ func Diagnostics() string {
 			r["tunnel_packet_limit"] = tunnelInnerLimit(e.mtu)
 		}
 	}
-	d.errMu.Lock()
-	r["recent_problems"] = append([]string{}, d.errors...)
-	d.errMu.Unlock()
+	r["recent_problems"] = d.problemLines()
 	b, _ := json.MarshalIndent(r, "", "  ")
 	return string(b)
 }

@@ -120,6 +120,12 @@ class LayoutCheck {
         com.polemarxos.aspida.engine.HttpsFilter.demo = false
     }
 
+    @Test fun homeBattery() {
+        com.polemarxos.aspida.engine.Store.enabled = true
+        shot("home-battery", { HomeScreen({}, {}, {}) })
+        com.polemarxos.aspida.engine.Store.enabled = false
+    }
+
     @Test fun httpsSteps() = shot("https-steps", { Column { com.polemarxos.aspida.ui.HttpsFilterCard(true) } })
 
     @Test fun httpsOn() {

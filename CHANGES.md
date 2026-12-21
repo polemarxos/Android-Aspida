@@ -1,5 +1,13 @@
 # Changes
 
+## 1.6.1
+- **Fixed: connections Aspida stopped (ad servers, blocked apps) stayed in its connection table for up to 30 minutes.** After heavy browsing that meant thousands of dead entries, more memory and a little more work for every packet. They now leave within about a minute.
+- **Mobile data that doesn't tell its packet size**: Aspida now assumes a safe size (1280), so the tunnel can't stall with "message too long".
+- **Home: "Keep Aspida running"** when battery saving can stop Aspida, with an Allow button.
+- Turning Aspida on (or changing a setting) while a restart was already waiting no longer builds the VPN twice.
+- Browser services that never carry ads (Firefox's encryption check, Firefox account and sync) go straight through instead of being filtered.
+- Debug log: the same problem repeated is shown once with a count; open connections are broken down (finished, stopped by Aspida).
+
 ## 1.6.0
 - **AdGuard Base list removed**: it broke many sites. If it was on, it is turned off and its download deleted.
 
