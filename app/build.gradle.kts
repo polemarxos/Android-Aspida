@@ -86,7 +86,7 @@ kotlin {
 // Builds libaspida.so for every ABI with Go and the NDK (see native/build.sh).
 val buildNative by tasks.registering(Exec::class) {
     val dir = rootProject.file("native")
-    inputs.files(fileTree(dir) { include("**/*.go", "*.c", "go.mod", "go.sum", "build.sh"); exclude("**/*_test.go") })
+    inputs.files(fileTree(dir) { include("**/*.go", "**/*.js", "*.c", "go.mod", "go.sum", "build.sh"); exclude("**/*_test.go") })
     outputs.dir(nativeOut)
     workingDir = dir
     val sdk = android.sdkDirectory.absolutePath
