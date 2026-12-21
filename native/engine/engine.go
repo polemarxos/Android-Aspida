@@ -134,6 +134,7 @@ type flow struct {
 	logged   bool         // the connection is in the log (TCP to 443 is logged once its server name is known)
 	appData  atomic.Int64 // filtered connections: bytes the app sent (for the debug log)
 	appSNI   atomic.Value // filtered connections: server name seen in the app's ClientHello
+	refused  atomic.Bool  // filtered connections: the app was told to stop (ad server)
 
 	// The TLS ClientHello is collected over up to a few segments: modern browsers send one
 	// larger than a packet, and the server name may be in the second part.
@@ -647,6 +648,9 @@ func (e *Engine) refuse(p *packet, f *flow) {
 		return
 	}
 	diag.resetsSent.Add(1)
+	if f != nil {
+		f.refused.Store(true)
+	}
 	e.writeTun(buildRSTReply(p))
 	if f != nil {
 		e.send(f.tunnel, buildRSTForward(p))

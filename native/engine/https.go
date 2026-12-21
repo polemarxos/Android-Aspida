@@ -415,8 +415,32 @@ func (e *Engine) handleHTTPS(in net.Conn, dst netip.AddrPort, uid int, tunnel bo
 	}
 	br := bufio.NewReaderSize(in, 20*1024)
 	in.SetReadDeadline(time.Now().Add(20 * time.Second))
+	// An ad server: the app was already told to stop, so don't wait for the rest of its hello.
+	helloDone := make(chan struct{})
+	if f != nil {
+		go func() {
+			t := time.NewTicker(200 * time.Millisecond)
+			defer t.Stop()
+			for {
+				select {
+				case <-helloDone:
+					return
+				case <-t.C:
+					if f.refused.Load() {
+						in.SetReadDeadline(time.Now())
+						return
+					}
+				}
+			}
+		}()
+	}
 	hello, err := readClientHello(br)
+	close(helloDone)
 	in.SetReadDeadline(time.Time{})
+	if f != nil && f.refused.Load() {
+		diag.step("ad_server_stopped")
+		return
+	}
 	client := &bufConn{in, br}
 	sni := ""
 	if err == nil {

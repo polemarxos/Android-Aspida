@@ -11,6 +11,7 @@ Ads inside web pages (needs HTTPS filtering):
 - **EasyList Cookie List** is now on by default.
 - A browser closing a connection it no longer needs no longer counts as "doesn't trust the certificate", so filtering stays the same on every load (before, some parts of a site were filtered on the first load and not after a refresh).
 - Pages that a list sets cookies on and reloads are reloaded at most once.
+- Connections to blocked ad servers in filtered browsers close at once (they were kept open for 20 seconds).
 - Debug log: each filtered page shows how many hiding rules, page scripts and removed elements it got.
 
 ## 1.5.8
