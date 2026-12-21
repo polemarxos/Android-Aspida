@@ -214,3 +214,52 @@ func TestUBOStyleAndRemove(t *testing.T) {
 		t.Fatal("generic or advanced :style used: " + css)
 	}
 }
+
+func TestPopupRules(t *testing.T) {
+	pf := NewPageFilter()
+	for _, l := range []string{"&zoneid=*&direct=$popup", "|http*://*?$popup,third-party,domain=site.example", "||popads.example^$popup", "/v2/pop.php?$popup,domain=opener.example", "|https://$popup,third-party,domain=site.example", "|http*://www.$popup,domain=site.example"} {
+		pf.AddLine(l)
+	}
+	pop := func(u, opener string) *Request {
+		h := u[8:]
+		if i := strings.IndexAny(h, "/?"); i >= 0 {
+			h = h[:i]
+		}
+		return &Request{URL: u, Host: h, Type: tPopup, ThirdParty: true, PageHost: opener}
+	}
+	for _, c := range []struct {
+		q    *Request
+		want bool
+	}{
+		{pop("https://rot.example/x?a=1&zoneid=5&direct=1", "a.example"), true},
+		{pop("https://popads.example/a", "a.example"), true},
+		{pop("https://x.example/v2/pop.php?a=1", "opener.example"), true},
+		{pop("https://x.example/v2/pop.php?a=1", "other.example"), false},
+		{pop("https://news.example/story?id=1", "site.example"), false}, // too broad: skipped
+		{pop("https://www.news.example/", "site.example"), false},
+		// the page's own files never match pop-up rules
+		{&Request{URL: "https://rot.example/x?a=1&zoneid=5&direct=1", Host: "rot.example", Type: tScript, ThirdParty: true, PageHost: "a.example"}, false},
+	} {
+		if got := pf.Blocked(c.q); got != c.want {
+			t.Errorf("%s from %s: %v", c.q.URL, c.q.PageHost, got)
+		}
+	}
+}
+
+func TestRegexAndStyleRules(t *testing.T) {
+	pf := NewPageFilter()
+	pf.AddLine(`/^https?:\/\/[a-z]{10,}\.(top|xyz)\/\d{6,}\/\d{6,}\/[a-z]$/$media,third-party`)
+	pf.AddLine(`/(?<=x)y/`) // look-behind: not readable here, skipped
+	pf.AddLine(`example.com##.banner-spacer {max-height: 50px !important;}`)
+	q := &Request{URL: "https://abcdefghijk.top/123456/654321/a", Host: "abcdefghijk.top", Type: tMedia, ThirdParty: true, PageHost: "site.example"}
+	if !pf.Blocked(q) {
+		t.Fatal("regex rule")
+	}
+	q.Type = tScript
+	if pf.Blocked(q) {
+		t.Fatal("regex rule ignores its type")
+	}
+	if css := pf.CSS("example.com", nil); !strings.Contains(css, ".banner-spacer {max-height: 50px !important;}") {
+		t.Fatal(css)
+	}
+}

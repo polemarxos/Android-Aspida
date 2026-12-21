@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"sync/atomic"
 
@@ -68,6 +69,8 @@ const (
 	tOther
 	tDocument
 	tAllTypes = tDocument<<1 - 1
+	// tPopup: a new tab or window a site opens ($popup rules only; not part of tAllTypes).
+	tPopup = tDocument << 1
 )
 
 var typeNames = map[string]int{
@@ -90,6 +93,7 @@ type netRule struct {
 	domSet      map[string]bool // the same as sets, for quick checks
 	notSet      map[string]bool
 	important   bool
+	re          *regexp.Regexp // "/regular expression/" rules
 }
 
 // Request describes one request seen by HTTPS filtering.
@@ -264,10 +268,13 @@ func (pf *PageFilter) addCosmetic(line string) bool {
 			body = sel
 		}
 	}
+	// "##selector { declarations }": CSS for a site, written like a hiding rule.
+	if i := strings.IndexByte(body, '{'); i > 0 && strings.HasSuffix(body, "}") && sep == "##" && domains != "" &&
+		!procedural(body[:i]) && !strings.Contains(body, "url(") && strings.Count(body, "{") == 1 {
+		return pf.addCosmetic(domains + "#$#" + strings.TrimSpace(body[:i]) + " " + body[i:])
+	}
 	if procedural(body) || strings.ContainsAny(body, "{}") {
-		{
-			pf.skip("hide: advanced (in ##)")
-		}
+		pf.skip("hide: advanced (in ##)")
 		return true
 	}
 	if sep == "#@#" {
@@ -377,11 +384,7 @@ func (pf *PageFilter) addNetwork(line string) {
 	if i := strings.LastIndex(line, "$"); i >= 0 && !(strings.HasPrefix(line, "/") && strings.HasSuffix(line, "/")) {
 		pattern, options = line[:i], line[i+1:]
 	}
-	// Regular expressions aren't used (slow, and rare in these lists).
-	if len(pattern) > 1 && pattern[0] == '/' && strings.HasSuffix(pattern, "/") {
-		pf.skip("network: regular expression")
-		return
-	}
+	isRe := len(pattern) > 2 && pattern[0] == '/' && strings.HasSuffix(pattern, "/")
 	r := &netRule{}
 	var site string
 	popup := false
@@ -453,11 +456,34 @@ func (pf *PageFilter) addNetwork(line string) {
 			}
 		}
 	}
-	if popup && r.types == 0 {
-		// Only for pop-up windows: not something a request filter can see. (Read as a rule
-		// for every request, "|http*://*?$popup,third-party,domain=…" blocked a whole site's
-		// style sheets and scripts.)
-		pf.skip("network: pop-up only")
+	if popup {
+		// Pop-up rules apply only to new tabs a site opens (never to the page's own files:
+		// read as a rule for every request, "|http*://*?$popup,third-party,domain=…" once
+		// blocked a whole site's style sheets and scripts).
+		if !exception && !isRe && !strings.HasPrefix(pattern, "||") && longestLiteral(pattern) < 5 {
+			pf.skip("network: pop-up rule too broad")
+			return
+		}
+		r.types |= tPopup
+	}
+	if isRe {
+		expr := pattern[1 : len(pattern)-1]
+		if !r.matchCase {
+			expr = "(?i)" + expr
+		}
+		re, err := regexp.Compile(expr)
+		if err != nil {
+			pf.skip("network: regular expression this engine can't read")
+			return
+		}
+		r.re = re
+		r.parts = []string{"x"}
+		pf.Rules++
+		if exception {
+			pf.allowG = append(pf.allowG, r)
+		} else {
+			pf.generic = append(pf.generic, r)
+		}
 		return
 	}
 	// Exceptions that switch features off for a whole site.
@@ -706,6 +732,9 @@ func (r *netRule) matchRest(s string, i, k int) bool {
 }
 
 func (r *netRule) matchURL(u string, hostStart, hostEnd int) bool {
+	if r.re != nil {
+		return r.re.MatchString(u)
+	}
 	if len(r.parts) == 1 && r.parts[0] == "" {
 		return true // only domain= decides
 	}
@@ -744,7 +773,7 @@ func publicSuffix(h string) string {
 // typeOK checks the cheap conditions: request type and first/third party.
 func (r *netRule) typeOK(q *Request) bool {
 	if r.types == 0 {
-		if q.Type == tDocument {
+		if q.Type == tDocument || q.Type == tPopup {
 			return false
 		}
 	} else if r.types&q.Type == 0 {
@@ -772,7 +801,7 @@ func (r *netRule) siteOK(q *Request) bool {
 
 // Blocked tells whether a request should be stopped.
 func (pf *PageFilter) Blocked(q *Request) bool {
-	if pf == nil {
+	if pf == nil || q == nil {
 		return false
 	}
 	for d := strings.ToLower(q.PageHost); d != ""; {
@@ -996,4 +1025,18 @@ func uboStyle(body string) (sel, decl string, ok bool) {
 		return "", "", false
 	}
 	return strings.TrimSpace(body[:i]), strings.TrimSpace(body[i+len(":style(") : len(body)-1]), true
+}
+
+// longestLiteral is the longest run of plain text in a pattern (between *, ^ and |).
+func longestLiteral(p string) int {
+	best := 0
+	for _, part := range strings.FieldsFunc(p, func(r rune) bool { return r == '*' || r == '^' || r == '|' }) {
+		for _, scheme := range []string{"https://", "http://", "https:", "http:", "://", "http", "s://"} {
+			part = strings.TrimPrefix(part, scheme)
+		}
+		if len(part) > best {
+			best = len(part)
+		}
+	}
+	return best
 }

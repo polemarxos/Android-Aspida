@@ -827,6 +827,23 @@ func (h *pageProxy) describe(r *http.Request) *Request {
 	return q
 }
 
+// popupOf describes a page that another site sent the browser to (a pop-up or pop-under
+// tab, or a link), for $popup rules: the opener is the site in Referer. A page the user opened
+// (typed, bookmark) or a page of the same site is never a pop-up.
+func popupOf(r *http.Request, q *Request) *Request {
+	if q.Type != tDocument {
+		return nil
+	}
+	site := r.Header.Get("Sec-Fetch-Site")
+	if site == "none" || site == "same-origin" || site == "" && r.Header.Get("Referer") == "" {
+		return nil
+	}
+	opener, _ := urlHost(r.Header.Get("Referer"))
+	p := &Request{URL: q.URL, Host: q.Host, Type: tPopup, PageHost: opener}
+	p.ThirdParty = site == "cross-site" || opener != "" && !sameSite(q.Host, opener)
+	return p
+}
+
 func urlHost(u string) (string, error) {
 	i := strings.Index(u, "://")
 	if i < 0 {
@@ -857,7 +874,7 @@ func (h *pageProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := h.describe(r)
-	if pf := pageFilter.Load(); pf != nil && !(h.plain && siteExcluded(host)) && pf.Blocked(q) {
+	if pf := pageFilter.Load(); pf != nil && !(h.plain && siteExcluded(host)) && (pf.Blocked(q) || pf.Blocked(popupOf(r, q))) {
 		path := r.URL.Path
 		if len(path) > 90 {
 			path = path[:90]
