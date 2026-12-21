@@ -9,6 +9,9 @@ Ads inside web pages (needs HTTPS filtering):
 - **Fixed: rules the lists cancel with `$badfilter` are no longer used** (they could block things wrongly).
 - Rules for `www.example.*` (every country domain of a site) now match.
 - **EasyList Cookie List** is now on by default.
+- A browser closing a connection it no longer needs no longer counts as "doesn't trust the certificate", so filtering stays the same on every load (before, some parts of a site were filtered on the first load and not after a refresh).
+- Pages that a list sets cookies on and reloads are reloaded at most once.
+- Debug log: each filtered page shows how many hiding rules, page scripts and removed elements it got.
 
 ## 1.5.8
 - **Local Network Protection** (Home, on by default): local devices (TV, printer, NAS) go through the tunnel and can't be reached, except on Wi-Fi you trust. Off: local devices can be reached on every network. Your internet always stays in WireGuard; only the fixed home-network address ranges are opened (never what a Wi-Fi claims is local), and the VPN's own DNS and networks always stay in the tunnel.
@@ -30,7 +33,7 @@ Ads inside web pages (needs HTTPS filtering):
 - Fixed: WebSockets (live chats, notifications on sites) in filtered pages could stop.
 - Firefox: a browser is set aside only when it refuses the certificate on several sites and accepted it on none; one site refusing (or an older refusal) no longer stops filtering for the whole browser. "Try again" button on the warning.
 - Now on by default (unless you turned them off yourself): AdGuard Tracking Protection (blocks error trackers like Sentry and Bugsnag) and AdGuard Cookie Notices (cookie pop-ups).
-- Fixed: some sites (like pornhub) lost their whole look (no styles or pictures), because a rule meant only for pop-up windows was used as a rule for every file.
+- Fixed: some sites lost their whole look (no styles or pictures), because a rule meant only for pop-up windows was used as a rule for every file.
 - **Home:** the "HTTPS ad blocking" switch is now on the Home screen. The "More blocking" card is gone, and so are "Block QUIC" (not needed: ads over QUIC are blocked by name) and "Stop apps' own DNS" (browsers like Firefox stopped loading pages with it).
 - Settings: the title is readable again in dark mode.
 - Debug log: shows step by step what happens to filtered browser connections, with the last 40 one by one.

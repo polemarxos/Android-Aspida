@@ -20,7 +20,7 @@
     return function (v) { return re.test(String(v)) !== not; };
   }
   function delayMatcher(s) {
-    if (s === undefined || s === null || s === '') return function () { return true; };
+    if (s === undefined || s === null || s === '' || s === '*') return function () { return true; };
     var not = false;
     if (s.charAt(0) === '!') { not = true; s = s.slice(1); }
     var n = parseInt(s, 10);
@@ -128,8 +128,16 @@
     if (path === 'none') path = ''; else path = '; path=' + path;
     var v = trusted ? nowValue(value) : encodeURIComponent(value);
     if (getCookie(name) === v) return;
+    var had = getCookie(name) !== null;
     D.cookie = encodeURIComponent(name) + '=' + v + path + (trusted ? cookieExpires(a[2]) : '');
-    if (reload && getCookie(name) === v) location.reload();
+    if (!reload || had || getCookie(name) !== v) return;
+    // Reload once, after all page scripts have set their cookies (never in a loop).
+    try {
+      var key = 'aspida-reload:' + location.pathname;
+      if (W.sessionStorage.getItem(key)) return;
+      W.sessionStorage.setItem(key, '1');
+    } catch (e) { return; }
+    if (!W.__aspidaReload) { W.__aspidaReload = true; setTimeout(function () { location.reload(); }, 0); }
   }
   function setStorage(store, a, trusted) {
     var key = a[0], value = a[1];

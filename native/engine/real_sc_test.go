@@ -35,7 +35,7 @@ func TestRealScriptlets(t *testing.T) {
 		t.Fatalf("google cookie click missing: %s", g)
 	}
 	t.Logf("google: %d bytes of calls", len(g))
-	for _, h := range []string{"www.youtube.com", "m.youtube.com", "www.pornhub.com", "www.bbc.com", "www.skroutz.gr"} {
+	for _, h := range []string{"www.youtube.com", "m.youtube.com", "www.bbc.com", "www.skroutz.gr"} {
 		s := pf.Scripts(h)
 		t.Logf("%s: %d calls", h, strings.Count(s, "],[")+map[bool]int{true: 1, false: 0}[s != ""])
 	}

@@ -41,8 +41,8 @@ func (e *Engine) serveDoH(client net.Conn, sni string, uid int, cfg *httpsConfig
 	tc.SetDeadline(time.Now().Add(20 * time.Second))
 	if err := tc.Handshake(); err != nil {
 		diag.conn(uid, sni, "DNS: browser refused: "+shortErr(err))
-		if strings.Contains(err.Error(), "remote error") || errors.Is(err, io.EOF) {
-			noteReject(uid, sni)
+		if eof := errors.Is(err, io.EOF); strings.Contains(err.Error(), "remote error") || eof {
+			noteReject(uid, sni, eof)
 		}
 		tc.Close()
 		return true

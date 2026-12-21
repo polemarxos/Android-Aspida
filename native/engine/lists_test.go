@@ -155,8 +155,8 @@ func TestRealPageRules(t *testing.T) {
 	t.Logf("%.1f µs per request", float64(time.Since(start).Microseconds())/float64(n))
 	words := map[string]bool{"ad-banner": true, "adsbygoogle": true, "cookie-banner": true, "content": true}
 	start = time.Now()
-	css := pf.CSS("www.pornhub.com", words)
-	t.Logf("pornhub.com: %d hiding rules, %v", strings.Count(css, "\n"), time.Since(start))
+	css := pf.CSS("www.bbc.com", words)
+	t.Logf("bbc.com: %d hiding rules, %v", strings.Count(css, "\n"), time.Since(start))
 	if !strings.Contains(css, ".adsbygoogle") {
 		t.Errorf("generic rule missing")
 	}

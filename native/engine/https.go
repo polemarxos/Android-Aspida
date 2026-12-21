@@ -243,11 +243,17 @@ func noteTrusted(uid int) {
 	untrustedMu.Unlock()
 }
 
-func noteReject(uid int, host string) {
+// eof: the browser just closed the connection, which it also does when it no longer needs one
+// (it opened two and used the other). That only counts while the browser hasn't accepted the
+// certificate lately; a real refusal (a TLS alert) always counts.
+func noteReject(uid int, host string, eof bool) {
 	uid %= 100000
 	untrustedMu.Lock()
 	defer untrustedMu.Unlock()
 	now := time.Now()
+	if t, ok := trustedAt[uid]; eof && ok && now.Sub(t) < 10*time.Minute {
+		return
+	}
 	hk := strconv.Itoa(uid) + " " + host
 	hostRejects[hk]++
 	if hostRejects[hk] >= 2 {
@@ -480,10 +486,15 @@ func (e *Engine) handleHTTPS(in net.Conn, dst netip.AddrPort, uid int, tunnel bo
 	if err := tc.Handshake(); err != nil {
 		up.Close()
 		diag.stepError("browser", sni, err)
-		if strings.Contains(err.Error(), "remote error") || errors.Is(err, io.EOF) {
-			diag.step("browser_rejected_certificate")
-			diag.conn(uid, sni, "browser refused: "+shortErr(err))
-			noteReject(uid, sni)
+		if eof := errors.Is(err, io.EOF); strings.Contains(err.Error(), "remote error") || eof {
+			if eof {
+				diag.step("browser_closed_during_handshake")
+				diag.conn(uid, sni, "browser closed the connection during the handshake")
+			} else {
+				diag.step("browser_rejected_certificate")
+				diag.conn(uid, sni, "browser refused: "+shortErr(err))
+			}
+			noteReject(uid, sni, eof)
 		} else {
 			diag.step("browser_handshake_failed")
 			diag.conn(uid, sni, "handshake failed: "+shortErr(err))
@@ -908,15 +919,16 @@ func (h *pageProxy) modify(resp *http.Response) error {
 		resp.Header.Del("Content-Encoding")
 	}
 	// HTML filtering: elements taken out of the page.
+	removed, scripts := 0, 0
 	if rules := pf.htmlRulesFor(host); len(rules) > 0 {
-		var n int
-		body, n = filterHTML(body, rules)
-		if n > 0 {
+		body, removed = filterHTML(body, rules)
+		if removed > 0 {
 			diag.step("html_elements_removed")
 		}
 	}
 	// Page scripts first, so they run before the page's own scripts.
 	if calls := pf.Scripts(host); calls != "" {
+		scripts = strings.Count(calls, "],[") + 1
 		js, hash := pageScript(calls)
 		allowScriptHash(resp.Header, hash)
 		body = injectStyle(body, "<script id=\"aspida-js\">"+js+"</script>")
@@ -927,6 +939,8 @@ func (h *pageProxy) modify(resp *http.Response) error {
 		allowStyleNonce(resp.Header, nonce)
 		body = injectStyle(body, "<style nonce=\""+nonce+"\" id=\"aspida\">"+css+"</style>")
 	}
+	diag.conn(h.uid, host, fmt.Sprintf("page %s: %d hiding rules, %d page scripts, %d elements removed",
+		safePath(resp.Request.URL.Path), strings.Count(css, "\n"), scripts, removed))
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 	resp.ContentLength = int64(len(body))
 	resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
