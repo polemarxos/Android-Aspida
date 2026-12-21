@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -315,6 +316,20 @@ func HTTPSStatus() string {
 }
 
 // filtersHTTPS tells whether an app's HTTPS is filtered.
+// blockedByName tells whether ad blocking is on and a list blocks this server by name.
+func blockedByName(name string) bool {
+	o := opts.Load()
+	return o != nil && o.AdBlock && blocklist.Load().Blocked(name)
+}
+
+// browserHandles tells whether a server a list blocks by name should still be reached by this
+// browser, through Aspida's HTTPS filter: the page rules have exceptions or stand-ins for it
+// (e.g. a video player's ad system that some sites need, as uBlock does). Other apps, and
+// browsers Aspida doesn't filter, still have it blocked by name.
+func browserHandles(uid int, name string) bool {
+	return filtersHTTPS(uid) && pageFilter.Load().HandlesServer(name)
+}
+
 func filtersHTTPS(uid int) bool {
 	o := opts.Load()
 	if o == nil || !o.HTTPS || !o.AdBlock || httpsCfg.Load() == nil {
@@ -408,6 +423,9 @@ func (c *bufConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
 type dialFunc func(ctx context.Context) (net.Conn, error)
 
+// testEmptyBlocked: tests only, blocked requests get the old empty answer.
+var testEmptyBlocked bool
+
 // testDial replaces direct connections in browser tests (nil in the app).
 var testDial func(ctx context.Context, dst netip.AddrPort) (net.Conn, error)
 
@@ -483,7 +501,18 @@ func (e *Engine) handleHTTPS(in net.Conn, dst netip.AddrPort, uid int, tunnel bo
 	case !hostTrusted(uid, sni):
 		diag.step("pass_site_rejected_before")
 	}
+	if o := opts.Load(); o != nil && o.BlockDoH && isIPName(sni) && dohAddr(dst.Addr()) {
+		// Encrypted DNS straight to a DNS server's address: not let through unfiltered.
+		diag.step("doh_by_address_stopped")
+		return
+	}
 	if err != nil || sni == "" || cfg == nil || cfg.excluded(sni) || !hostTrusted(uid, sni) {
+		if sni != "" && blockedByName(sni) {
+			// A list blocks this server by name: it reached Aspida only to be filtered (see
+			// browserHandles), so it is not let through unfiltered.
+			diag.step("ad_server_stopped")
+			return
+		}
 		passThrough(client, dial)
 		return
 	}
@@ -497,10 +526,20 @@ func (e *Engine) handleHTTPS(in net.Conn, dst netip.AddrPort, uid int, tunnel bo
 		}
 	}
 	// The real server first: if it can't be checked like a browser would, let the browser talk
-	// to it directly and decide itself.
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	up, err := upstreamTLS(ctx, dial, sni, protos, cfg)
-	cancel()
+	// to it directly and decide itself. A server a list blocks by name is only reached if a
+	// request to it is allowed (an exception): no connection to it before that.
+	var up *tls.Conn
+	nameBlocked := blockedByName(sni)
+	pkey := parkKey(uid, sni, protos, dst, tunnel)
+	if !nameBlocked {
+		if up = takeParked(pkey); up != nil {
+			diag.step("server_connection_reused")
+		} else {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			up, err = upstreamTLS(ctx, dial, sni, protos, cfg)
+			cancel()
+		}
+	}
 	if err != nil {
 		diag.problem("HTTPS filtering: %s not filtered (%v)", safeHost(sni), shortErr(err))
 		diag.step("pass_server_check_failed")
@@ -509,10 +548,21 @@ func (e *Engine) handleHTTPS(in net.Conn, dst netip.AddrPort, uid int, tunnel bo
 		passThrough(client, dial)
 		return
 	}
-	proto := up.ConnectionState().NegotiatedProtocol
+	proto := ""
+	if up != nil {
+		proto = up.ConnectionState().NegotiatedProtocol
+	} else {
+		for _, p := range protos {
+			if p == "h2" {
+				proto = "h2"
+			}
+		}
+	}
 	leaf, err := cfg.leaf(sni)
 	if err != nil {
-		up.Close()
+		if up != nil {
+			up.Close()
+		}
 		return
 	}
 	next := []string{"http/1.1"}
@@ -526,12 +576,22 @@ func (e *Engine) handleHTTPS(in net.Conn, dst netip.AddrPort, uid int, tunnel bo
 	})
 	tc.SetDeadline(time.Now().Add(20 * time.Second))
 	if err := tc.Handshake(); err != nil {
-		up.Close()
+		if up != nil {
+			if errors.Is(err, io.EOF) || strings.Contains(err.Error(), "connection reset") {
+				// The browser didn't need this connection (it used another one): keep the
+				// server's side a few seconds for its next connection to the same site.
+				park(pkey, up)
+			} else {
+				up.Close()
+			}
+		}
 		diag.stepError("browser", sni, err)
 		if eof := errors.Is(err, io.EOF); strings.Contains(err.Error(), "remote error") || eof {
 			if eof {
 				diag.step("browser_closed_during_handshake")
-				diag.conn(uid, sni, "browser closed the connection during the handshake")
+				why := closeReason(uid, sni, time.Since(started))
+				diag.step("browser_closed_" + why.step)
+				diag.conn(uid, sni, "browser closed the connection during the handshake: "+why.text)
 			} else {
 				diag.step("browser_rejected_certificate")
 				diag.conn(uid, sni, "browser refused: "+shortErr(err))
@@ -544,11 +604,52 @@ func (e *Engine) handleHTTPS(in net.Conn, dst netip.AddrPort, uid int, tunnel bo
 		return
 	}
 	tc.SetDeadline(time.Time{})
+	noteHandshake(uid, sni)
 	noteTrusted(uid)
 	diag.step("filtered")
-	diag.conn(uid, sni, "filtered ("+up.ConnectionState().NegotiatedProtocol+")")
+	if up != nil {
+		if proto == "" {
+			proto = "http/1.1"
+		}
+		diag.conn(uid, sni, "filtered ("+proto+")")
+	} else {
+		diag.conn(uid, sni, "filtered (blocked server: only exceptions and stand-ins)")
+	}
 	diag.httpsFiltered.Add(1)
 	keep = serveFiltered(tc, up, sni, uid, dial, cfg, protos)
+}
+
+// Handshakes that went through, by app and site: to tell why a browser dropped another one.
+var (
+	handshakeMu sync.Mutex
+	handshakeAt = map[string]time.Time{}
+)
+
+func noteHandshake(uid int, sni string) {
+	handshakeMu.Lock()
+	defer handshakeMu.Unlock()
+	if len(handshakeAt) > 2000 {
+		handshakeAt = map[string]time.Time{}
+	}
+	handshakeAt[strconv.Itoa(uid)+" "+sni] = time.Now()
+}
+
+type closeWhy struct{ step, text string }
+
+// closeReason says why a browser closed a connection before its handshake was done.
+func closeReason(uid int, sni string, waited time.Duration) closeWhy {
+	handshakeMu.Lock()
+	t, ok := handshakeAt[strconv.Itoa(uid)+" "+sni]
+	handshakeMu.Unlock()
+	w := waited.Round(100 * time.Millisecond)
+	switch {
+	case ok && time.Since(t) <= waited+time.Second:
+		return closeWhy{"used_other_connection", "the browser used another connection to this site that was ready first (normal, nothing lost)"}
+	case waited >= 8*time.Second:
+		return closeWhy{"gave_up_waiting", fmt.Sprintf("the browser stopped waiting after %s (the site or the network was slow)", w)}
+	default:
+		return closeWhy{"not_needed", fmt.Sprintf("the browser didn't need it after all (closed after %s, e.g. an opened-ahead connection or a page that was left)", w)}
+	}
 }
 
 func shortErr(err error) string {
@@ -576,7 +677,7 @@ func upstreamTLS(ctx context.Context, dial dialFunc, sni string, protos []string
 	if err != nil {
 		return nil, err
 	}
-	tc := tls.Client(raw, &tls.Config{
+	tc := tls.Client(&peekConn{Conn: raw}, &tls.Config{
 		ServerName:         sni,
 		NextProtos:         protos,
 		InsecureSkipVerify: true, // checked below, with missing intermediates fetched
@@ -696,7 +797,15 @@ func (l *oneConn) Addr() net.Addr { return l.c.LocalAddr() }
 // stopping ads and changing pages on the way.
 func serveFiltered(tc *tls.Conn, up *tls.Conn, sni string, uid int, dial dialFunc, cfg *httpsConfig, protos []string) (hijacked bool) {
 	var first atomic.Pointer[tls.Conn]
-	first.Store(up)
+	h2 := false
+	if up != nil {
+		first.Store(up)
+		h2 = up.ConnectionState().NegotiatedProtocol == "h2"
+	} else {
+		for _, p := range protos {
+			h2 = h2 || p == "h2"
+		}
+	}
 	tr := &http.Transport{
 		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if c := first.Swap(nil); c != nil {
@@ -704,7 +813,7 @@ func serveFiltered(tc *tls.Conn, up *tls.Conn, sni string, uid int, dial dialFun
 			}
 			return upstreamTLS(ctx, dial, sni, protos, cfg)
 		},
-		ForceAttemptHTTP2:   up.ConnectionState().NegotiatedProtocol == "h2",
+		ForceAttemptHTTP2:   h2,
 		DisableCompression:  true,
 		MaxIdleConnsPerHost: 4,
 		IdleConnTimeout:     60 * time.Second,
@@ -715,7 +824,11 @@ func serveFiltered(tc *tls.Conn, up *tls.Conn, sni string, uid int, dial dialFun
 			c.Close()
 		}
 	}()
-	h := &pageProxy{sni: sni, uid: uid, tr: tr}
+	ip := ""
+	if up != nil {
+		ip = remoteIP(up)
+	}
+	h := &pageProxy{sni: sni, uid: uid, tr: tr, ip: ip}
 	h.rp = &httputil.ReverseProxy{
 		Rewrite:        h.rewrite,
 		Transport:      tr,
@@ -747,7 +860,8 @@ func serveFiltered(tc *tls.Conn, up *tls.Conn, sni string, uid int, dial dialFun
 }
 
 type pageProxy struct {
-	plain bool // HTTP (port 80): one connection can be for several sites
+	plain bool   // HTTP (port 80): one connection can be for several sites
+	ip    string // the server's address
 	sni   string
 	uid   int
 	tr    *http.Transport
@@ -811,7 +925,8 @@ func (h *pageProxy) describe(r *http.Request) *Request {
 	if h.plain {
 		scheme = "http://"
 	}
-	q := &Request{URL: scheme + host + r.URL.RequestURI(), Host: host, Type: requestType(r)}
+	q := &Request{URL: scheme + host + r.URL.RequestURI(), Host: host, Type: requestType(r), Method: r.Method, IP: h.ip, Header: r.Header.Get,
+		ServerBlocked: blockedByName(host)}
 	page := ""
 	if ref, err := urlHost(r.Header.Get("Referer")); err == nil {
 		page = ref
@@ -867,6 +982,80 @@ func urlHost(u string) (string, error) {
 
 var transparentGIF, _ = base64.StdEncoding.DecodeString("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
 
+// hidePath: the page script asks Aspida here (on the page's own site; the request never leaves
+// the phone) for the hiding rules of class and id names that appeared after the page loaded.
+const hidePath = "/__aspida-hide__"
+
+func safeShort(s string) string {
+	if len(s) > 40 {
+		s = s[:40]
+	}
+	return s
+}
+
+// frameBlocked tells whether a frame's page would be blocked: its server blocked by name (and
+// not one the page rules handle), or a page rule for frames.
+func frameBlocked(pf *PageFilter, u, page string) bool {
+	if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
+		return false
+	}
+	h, err := urlHost(u)
+	if err != nil || h == "" {
+		return false
+	}
+	byName := blockedByName(h)
+	if byName && !pf.HandlesServer(h) {
+		return true
+	}
+	return pf.Blocked(&Request{URL: u, Host: h, Type: tFrame, ThirdParty: !sameSite(h, page), PageHost: page, ServerBlocked: byName})
+}
+
+func (h *pageProxy) serveHide(w http.ResponseWriter, r *http.Request, host string) {
+	var words []string
+	for _, x := range strings.Split(r.URL.Query().Get("w"), " ") {
+		if x != "" && len(x) <= 80 && len(words) < 500 {
+			words = append(words, x)
+		}
+	}
+	css := ""
+	if pf := pageFilter.Load(); pf != nil {
+		css = pf.GenericForWords(host, words)
+		// Frames (ads) Aspida blocks: hidden, as uBlock does, instead of showing the browser's
+		// "Unable to connect" page in an empty box. "f" holds "number address" lines.
+		var b strings.Builder
+		for _, line := range strings.Split(r.URL.Query().Get("f"), "\n") {
+			n, u, ok := strings.Cut(strings.TrimSpace(line), " ")
+			if !ok || len(n) > 6 || strings.Trim(n, "0123456789") != "" || b.Len() > 20000 {
+				continue
+			}
+			fh, _ := urlHost(u)
+			if fh == "" {
+				// (for the debug log: frames with no address of their own, e.g. filled by a script)
+				diag.step("frame_without_address")
+				diag.conn(h.uid, host, "frame on the page with no address ("+safeShort(u)+")")
+				continue
+			}
+			blocked := frameBlocked(pf, u, host)
+			what := "left (not blocked)"
+			if blocked {
+				what = "hidden (blocked)"
+			}
+			diag.conn(h.uid, host, "frame from "+safeHost(fh)+": "+what)
+			if blocked {
+				diag.step("blocked_frame_hidden")
+				fmt.Fprintf(&b, "iframe[data-aspida-f=\"%s\"],frame[data-aspida-f=\"%s\"]{display:none!important}\n", n, n)
+			}
+		}
+		css += b.String()
+	}
+	diag.step("hiding_rules_for_new_boxes")
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Length", strconv.Itoa(len(css)))
+	w.WriteHeader(http.StatusOK)
+	io.WriteString(w, css)
+}
+
 func (h *pageProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	host := hostOnly(r.Host)
 	if !h.plain && host != h.sni {
@@ -877,6 +1066,10 @@ func (h *pageProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodConnect {
 		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if r.URL.Path == hidePath {
+		h.serveHide(w, r, host)
 		return
 	}
 	q := h.describe(r)
@@ -890,6 +1083,42 @@ func (h *pageProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			port = 80
 		}
 		Log.add(Event{UID: h.uid, Kind: "page", Host: host, Path: path, Port: port, Act: ActPage})
+		if q.Type != tDocument {
+			if si, ok := pf.StandIn(q); ok {
+				// The lists' stand-in file: the page gets something harmless that works.
+				diag.step("stand_in_served")
+				hd := w.Header()
+				hd.Set("Content-Type", si.ctype)
+				hd.Set("Content-Length", strconv.Itoa(len(si.body)))
+				hd.Set("Cache-Control", "no-store")
+				if o := r.Header.Get("Origin"); o != "" {
+					hd.Set("Access-Control-Allow-Origin", o)
+					hd.Set("Access-Control-Allow-Credentials", "true")
+				}
+				w.WriteHeader(http.StatusOK)
+				if r.Method != http.MethodHead {
+					w.Write(si.body)
+				}
+				return
+			}
+		}
+		if q.Type&(tScript|tStyle) != 0 && !testEmptyBlocked {
+			// A script or style sheet fails with an error status: the page sees "failed to
+			// load", as with uBlock, and the connection (shared with the page's other files)
+			// stays untouched.
+			diag.step("blocked_as_error_status")
+			w.Header().Set("Content-Length", "0")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if q.Type&(tDocument|tImage|tFrame) == 0 && !testEmptyBlocked {
+			// Like uBlock (and like a server blocked by name): the request fails. An empty
+			// answer would look like a success to the page (the lists expect a blocked script
+			// to fail, and give a stand-in where a page needs one).
+			diag.step("blocked_as_network_error")
+			panic(http.ErrAbortHandler)
+		}
 		switch q.Type {
 		case tDocument:
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -903,6 +1132,36 @@ func (h *pageProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 		}
 		return
+	}
+	if pf := pageFilter.Load(); pf != nil && pf.mods != nil && !(h.plain && siteExcluded(host)) {
+		// Redirect pages: straight to where they lead (urlskip).
+		if q.Type == tDocument || q.Type == tFrame {
+			if rs := pf.Mods(q, "urlskip"); len(rs) > 0 {
+				if to := URLSkip(q.URL, rs[0].mod.value); to != "" && to != q.URL {
+					diag.step("url_skipped")
+					http.Redirect(w, r, to, http.StatusFound)
+					return
+				}
+			}
+		}
+		// Tracking parameters out (removeparam), addresses changed (uritransform).
+		to := q.URL
+		if rs := pf.Mods(q, "removeparam"); len(rs) > 0 {
+			to = RemoveParams(to, rs)
+		}
+		if rs := pf.Mods(q, "uritransform"); len(rs) > 0 {
+			to = TransformURL(to, rs)
+		}
+		if to != q.URL {
+			if q.Type == tDocument && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+				diag.step("address_cleaned")
+				http.Redirect(w, r, to, http.StatusFound)
+				return
+			}
+			if u, err := url.Parse(to); err == nil && strings.EqualFold(u.Host, r.Host) {
+				r.URL.Path, r.URL.RawPath, r.URL.RawQuery = u.Path, u.RawPath, u.RawQuery
+			}
+		}
 	}
 	h.rp.ServeHTTP(w, r)
 }
@@ -922,6 +1181,37 @@ func isPage(r *http.Request) bool {
 	return t == tDocument || t == tFrame
 }
 
+// offlineCopy tells if a request may be a site's offline helper (service worker) fetching
+// a page to keep and show later. Such a copy reaches the browser without passing Aspida
+// again, so it needs the page scripts and hiding rules now. Whether the answer really is
+// a whole page is checked on the answer (looksLikePage).
+func offlineCopy(r *http.Request) bool {
+	if r.Method != http.MethodGet || r.Header.Get("Sec-Fetch-Dest") != "empty" || r.Header.Get("Upgrade") != "" ||
+		r.Header.Get("Sec-Fetch-Site") != "same-origin" || r.Header.Get("X-Requested-With") != "" {
+		return false
+	}
+	a := r.Header.Get("Accept")
+	return strings.Contains(a, "text/html") || strings.TrimSpace(a) == "*/*" || a == ""
+}
+
+// looksLikePage tells if HTML is a whole page, not a piece put into a page.
+func looksLikePage(b []byte) bool {
+	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
+	b = bytes.TrimLeft(b, " \t\r\n")
+	for bytes.HasPrefix(b, []byte("<!--")) {
+		i := bytes.Index(b, []byte("-->"))
+		if i < 0 {
+			return false
+		}
+		b = bytes.TrimLeft(b[i+3:], " \t\r\n")
+	}
+	if len(b) > 20 {
+		b = b[:20]
+	}
+	l := bytes.ToLower(b)
+	return bytes.HasPrefix(l, []byte("<!doctype html")) || bytes.HasPrefix(l, []byte("<html"))
+}
+
 func (h *pageProxy) rewrite(pr *httputil.ProxyRequest) {
 	if h.plain {
 		pr.Out.URL.Scheme = "http"
@@ -931,7 +1221,11 @@ func (h *pageProxy) rewrite(pr *httputil.ProxyRequest) {
 		pr.Out.URL.Host = h.sni
 	}
 	pr.Out.Host = pr.In.Host
-	if isPage(pr.In) {
+	if pf := pageFilter.Load(); pf != nil && pf.mods != nil && len(pf.Mods(h.describe(pr.In), "replace")) > 0 {
+		// Text Aspida changes comes back plain or gzip, so it can read it.
+		pr.Out.Header.Set("Accept-Encoding", "gzip")
+	}
+	if isPage(pr.In) || offlineCopy(pr.In) {
 		// Pages come back plain or gzip, so Aspida can read them.
 		pr.Out.Header.Set("Accept-Encoding", "gzip")
 	}
@@ -941,7 +1235,11 @@ const maxPage = 6 << 20
 
 // modify adds the hiding style sheet to pages.
 func (h *pageProxy) modify(resp *http.Response) error {
-	if !isPage(resp.Request) || resp.StatusCode != http.StatusOK || !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
+	if err := h.modifyAny(resp); err != nil || resp.StatusCode == http.StatusNoContent {
+		return err
+	}
+	offline := !isPage(resp.Request) && offlineCopy(resp.Request)
+	if !isPage(resp.Request) && !offline || resp.StatusCode != http.StatusOK || !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
 		return nil
 	}
 	pf := pageFilter.Load()
@@ -978,6 +1276,15 @@ func (h *pageProxy) modify(resp *http.Response) error {
 		}
 		resp.Header.Del("Content-Encoding")
 	}
+	if offline {
+		if !looksLikePage(body) {
+			resp.Body = io.NopCloser(bytes.NewReader(body))
+			resp.ContentLength = int64(len(body))
+			resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
+			return nil
+		}
+		diag.step("offline_copy_filtered")
+	}
 	// HTML filtering: elements taken out of the page.
 	removed, scripts := 0, 0
 	if rules := pf.htmlRulesFor(host); len(rules) > 0 {
@@ -1000,8 +1307,10 @@ func (h *pageProxy) modify(resp *http.Response) error {
 			calls = calls[:len(calls)-1] + "," + pop + "]"
 		}
 	}
-	if genericCSS != "" {
-		// The rules for every site go on a moment after the page starts (see CSSParts).
+	generic := genericCSS != "" || pf.GenericAllowed(host)
+	if generic {
+		// The rules for every site go on a moment after the page starts (see CSSParts); then
+		// boxes the page adds later are checked too.
 		if calls == "" {
 			calls = `[["aspida-generic"]]`
 		} else {
@@ -1013,17 +1322,21 @@ func (h *pageProxy) modify(resp *http.Response) error {
 		allowScriptHash(resp.Header, hash)
 		body = injectStyle(body, "<script id=\"aspida-js\">"+js+"</script>")
 	}
-	if css != "" {
+	if css != "" || generic {
 		nonce := randomNonce()
 		allowStyleNonce(resp.Header, nonce)
-		if genericCSS != "" {
+		if generic {
 			body = injectStyle(body, "<style nonce=\""+nonce+"\" id=\"aspida-g\" media=\"not all\">"+genericCSS+"</style>")
 		}
 		if siteCSS != "" {
 			body = injectStyle(body, "<style nonce=\""+nonce+"\" id=\"aspida\">"+siteCSS+"</style>")
 		}
 	}
-	diag.conn(h.uid, host, fmt.Sprintf("page %s: %d hiding rules, %d page scripts, %d elements removed",
+	kind := "page"
+	if offline {
+		kind = "page kept by the site for later"
+	}
+	diag.conn(h.uid, host, fmt.Sprintf(kind+" %s: %d hiding rules, %d page scripts, %d elements removed",
 		safePath(resp.Request.URL.Path), strings.Count(css, "\n"), scripts, removed))
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 	resp.ContentLength = int64(len(body))
@@ -1158,6 +1471,33 @@ var dohServers = map[string]bool{
 	"doh.ffmuc.net": true, "dnsforge.de": true, "dns.njal.la": true,
 }
 
+// Public encrypted-DNS servers' own addresses (apps can use them with no name at all).
+var dohAddrs = map[netip.Addr]bool{}
+
+func init() {
+	for _, a := range []string{
+		"8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "1.1.1.2", "1.0.0.2", "1.1.1.3", "1.0.0.3",
+		"9.9.9.9", "149.112.112.112", "9.9.9.10", "149.112.112.10", "9.9.9.11", "149.112.112.11",
+		"208.67.222.222", "208.67.220.220", "94.140.14.14", "94.140.15.15", "94.140.14.140", "94.140.14.141",
+		"185.228.168.168", "185.228.169.168", "76.76.2.0", "76.76.10.0", "194.242.2.2", "194.242.2.3",
+		"2001:4860:4860::8888", "2001:4860:4860::8844", "2606:4700:4700::1111", "2606:4700:4700::1001",
+		"2620:fe::fe", "2620:fe::9", "2620:119:35::35", "2620:119:53::53", "2a10:50c0::ad1:ff", "2a10:50c0::ad2:ff",
+	} {
+		dohAddrs[netip.MustParseAddr(a)] = true
+	}
+}
+
+func dohAddr(a netip.Addr) bool { return dohAddrs[a.Unmap()] }
+
+// isIPName tells whether a TLS server name is really an address (or missing).
+func isIPName(sni string) bool {
+	if sni == "" {
+		return true
+	}
+	_, err := netip.ParseAddr(strings.Trim(sni, "[]"))
+	return err == nil
+}
+
 func isDoHServer(name string) bool {
 	name = strings.TrimSuffix(strings.ToLower(name), ".")
 	if dohServers[name] {
@@ -1165,4 +1505,94 @@ func isDoHServer(name string) bool {
 	}
 	return strings.HasSuffix(name, ".dns.nextdns.io") || strings.HasSuffix(name, ".cloudflare-gateway.com") ||
 		strings.HasSuffix(name, ".dns.controld.com")
+}
+
+// modifyAny applies the rules that change any response: header= (block), csp= and
+// permissions= (pages), replace= (text).
+func (h *pageProxy) modifyAny(resp *http.Response) error {
+	pf := pageFilter.Load()
+	if pf == nil || pf.mods == nil || h.plain && siteExcluded(hostOnly(resp.Request.Host)) {
+		return nil
+	}
+	q := h.describe(resp.Request)
+	if rs := pf.Mods(q, "header"); len(rs) > 0 && HeaderBlocks(resp.Header, rs) {
+		diag.step("blocked_by_header")
+		resp.Body.Close()
+		if q.Type == tDocument {
+			page := fmt.Sprintf(blockedPage, htmlEscape(q.Host))
+			resp.StatusCode = http.StatusOK
+			resp.Header = http.Header{"Content-Type": {"text/html; charset=utf-8"}}
+			resp.Body = io.NopCloser(strings.NewReader(page))
+			resp.ContentLength = int64(len(page))
+			return nil
+		}
+		resp.StatusCode = http.StatusNoContent
+		resp.Header = http.Header{}
+		resp.Body = io.NopCloser(strings.NewReader(""))
+		resp.ContentLength = 0
+		return nil
+	}
+	if q.Type == tDocument || q.Type == tFrame {
+		for _, r := range pf.Mods(q, "csp") {
+			if r.mod.value != "" {
+				resp.Header.Add("Content-Security-Policy", r.mod.value)
+			}
+		}
+		for _, r := range pf.Mods(q, "permissions") {
+			if r.mod.value != "" {
+				resp.Header.Add("Permissions-Policy", strings.ReplaceAll(r.mod.value, "|", ", "))
+			}
+		}
+	}
+	rs := pf.Mods(q, "replace")
+	if len(rs) == 0 || resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	if ct != "" && !strings.Contains(ct, "text") && !strings.Contains(ct, "json") && !strings.Contains(ct, "javascript") && !strings.Contains(ct, "xml") && !strings.Contains(ct, "mpegurl") {
+		return nil
+	}
+	enc := strings.ToLower(resp.Header.Get("Content-Encoding"))
+	if enc != "" && enc != "gzip" && enc != "identity" {
+		return nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxPage+1))
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if len(raw) > maxPage {
+		resp.Body = io.NopCloser(bytes.NewReader(raw))
+		return nil
+	}
+	body := raw
+	if enc == "gzip" {
+		zr, err := gzip.NewReader(bytes.NewReader(raw))
+		if err == nil {
+			body, err = io.ReadAll(io.LimitReader(zr, 4*maxPage))
+		}
+		if err != nil {
+			resp.Body = io.NopCloser(bytes.NewReader(raw))
+			return nil
+		}
+		resp.Header.Del("Content-Encoding")
+	}
+	out := []byte(ReplaceText(string(body), rs))
+	if !bytes.Equal(out, body) {
+		diag.step("response_text_changed")
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(out))
+	resp.ContentLength = int64(len(out))
+	resp.Header.Set("Content-Length", strconv.Itoa(len(out)))
+	return nil
+}
+
+func remoteIP(c net.Conn) string {
+	if a, ok := c.RemoteAddr().(*net.TCPAddr); ok && a != nil {
+		return a.IP.String()
+	}
+	if ap, err := netip.ParseAddrPort(c.RemoteAddr().String()); err == nil {
+		return ap.Addr().Unmap().String()
+	}
+	return ""
 }

@@ -107,7 +107,7 @@
   // :matches-css(), :min-text-length(), :xpath() and :has()/:not() around them.
   var GENERIC_DELAY = 300;
   var PROC = ['has-text', 'contains', '-abp-contains', 'upward', 'matches-css', 'matches-css-before',
-    'matches-css-after', 'min-text-length', 'xpath', 'has', '-abp-has', 'not', 'if', 'if-not', 'nth-ancestor', 'matches-attr', 'matches-path'];
+    'matches-css-after', 'min-text-length', 'xpath', 'has', '-abp-has', 'not', 'if', 'if-not', 'nth-ancestor', 'matches-attr', 'matches-path', 'matches-media', 'shadow'];
   function textRe(arg) {
     var m = /^\/(.*)\/([a-z]*)$/.exec(arg);
     if (m) { try { return new RegExp(m[1], m[2]); } catch (e) { return null; } }
@@ -148,7 +148,7 @@
   }
   function cssAll(root, sel) {
     try {
-      if (root === D) return Array.prototype.slice.call(D.querySelectorAll(sel));
+      if (root === D || root.nodeType === 11) return Array.prototype.slice.call(root.querySelectorAll(sel));
       return Array.prototype.slice.call(root.querySelectorAll(/^:scope\b/.test(sel) ? sel : ':scope ' + sel));
     } catch (e) { return null; }
   }
@@ -174,6 +174,7 @@
     els.forEach(function (el) {
       var r = applyProc(name, arg, el);
       if (r === true) out.push(el); else if (r && r.nodeType === 1) out.push(r);
+      else if (Array.isArray(r)) r.forEach(function (x) { out.push(x); });
     });
     if (!rest.trim()) return uniq(out);
     var res = [];
@@ -217,6 +218,11 @@
     var r = applyProc(m[1], rest.slice(m[0].length, j), el);
     if (r === true) return chain(el, rest.slice(j + 1));
     if (r && r.nodeType === 1) return chain(r, rest.slice(j + 1));
+    if (Array.isArray(r)) {
+      var all = [];
+      r.forEach(function (x) { chain(x, rest.slice(j + 1)).forEach(function (y) { all.push(y); }); });
+      return all;
+    }
     return [];
   }
   function uniq(a) { return a.filter(function (x, k) { return x && a.indexOf(x) === k; }); }
@@ -247,6 +253,13 @@
         var parts = arg.split('='), an = textRe(parts[0].replace(/^"|"$/g, '')), av = parts.length > 1 ? textRe(parts.slice(1).join('=').replace(/^"|"$/g, '')) : null;
         for (var q = 0; q < el.attributes.length; q++) { var at = el.attributes[q]; if (an && an.test(at.name) && (!av || av.test(at.value))) return true; }
         return false;
+      case 'shadow':
+        // Inside the element's own (open) shadow part of the page.
+        if (!el.shadowRoot) return false;
+        var inner = select(arg, el.shadowRoot);
+        return inner.length ? inner : false;
+      case 'matches-media':
+        try { return W.matchMedia(arg).matches; } catch (x) { return false; }
       case 'matches-path':
         var rp = textRe(arg); return !!rp && rp.test(location.pathname + location.search);
     }
@@ -254,6 +267,14 @@
   }
   function hideEl(el, action, css) {
     if (action === 'remove') { el.remove(); return; }
+    if (action === 'remove-attr' || action === 'remove-class') {
+      var re = /^\/.*\/[a-z]*$/.test(css) ? textRe(css) : null, names = css.split(/\s*\|\s*|\s*,\s*/);
+      var list = action === 'remove-attr' ? Array.prototype.map.call(el.attributes, function (a) { return a.name; }) : Array.prototype.slice.call(el.classList);
+      list.forEach(function (n) {
+        if (re ? re.test(n) : names.indexOf(n) >= 0) { if (action === 'remove-attr') el.removeAttribute(n); else el.classList.remove(n); }
+      });
+      return;
+    }
     if (action === 'style') { el.style.cssText += ';' + css; return; }
     el.style.setProperty('display', 'none', 'important');
   }
@@ -366,10 +387,11 @@
     return { url: url, method: method };
   }
 
-  var nativeFetch = W.fetch, fetchRules = [], prunedFetch = [];
+  var fetchRules = [], prunedFetch = [];
   var xhrBlock = [], xhrPrune = [];
   function hookFetch() {
     if (W.fetch.__aspida) return;
+    var prev = W.fetch;
     var f = function (input, init) {
       var info = fetchInfo(input, init);
       for (var i = 0; i < fetchRules.length; i++) {
@@ -377,7 +399,7 @@
           return Promise.resolve(new Response(fetchRules[i].body, { status: 200, statusText: 'OK' }));
         }
       }
-      var p = nativeFetch.apply(this, arguments);
+      var p = prev.apply(this, arguments);
       var pr = prunedFetch.filter(function (x) { return x.m(info); });
       if (!pr.length) return p;
       return p.then(function (resp) {
@@ -439,6 +461,157 @@
     };
   }
 
+
+  // proxy-apply-config {"skipToString":true}: leave wrapped functions' toString alone (some
+  // sites break when it is changed). Read before any script runs.
+  var skipToString = false;
+  for (var pc = 0; pc < calls.length; pc++) {
+    if (calls[pc][0] === 'proxy-apply-config') { try { skipToString = !!JSON.parse(calls[pc][1] || '{}').skipToString; } catch (e) { } }
+  }
+  // ---- Helpers for the scripts below.
+  function resolveChain(chain) {
+    var parts = String(chain || '').split('.'), o = W;
+    for (var i = 0; i < parts.length - 1; i++) { if (o == null) return null; o = o[parts[i]]; }
+    if (o == null) return null;
+    return { o: o, p: parts[parts.length - 1] };
+  }
+  // uBO's "name, value" pairs after the positional arguments ("condition, x", "propsToMatch, y").
+  function pairs(list) {
+    var o = {};
+    for (var i = 0; i + 1 < list.length; i += 2) o[list[i]] = list[i + 1];
+    return o;
+  }
+  function wrapMethod(chain, make) {
+    var r = resolveChain(chain);
+    if (!r) return;
+    var orig = r.o[r.p];
+    if (typeof orig !== 'function') return;
+    var f = make(orig);
+    if (!skipToString) try { f.toString = function () { return orig.toString(); }; } catch (e) { }
+    try { r.o[r.p] = f; } catch (e) { define(r.o, r.p, { value: f, writable: true, configurable: true }); }
+  }
+  function argText(x) { return typeof x === 'string' ? JSON.stringify(x) : String(x); }
+
+  // JSON queries (uBO json-edit): ".a.b", "..key", "[*]", ".*", "[2]", "[?.k==\"v\"]", "[?.k]";
+  // then nothing (remove), "=value" or "+={...}" (only trusted rules change values).
+  function jsonq(expr) {
+    var steps = [], i = 0, s = String(expr || '').trim().replace(/^\$(?=[.\[])/, ''), op = null, val;
+    var m = /^(.*?)(\+?=)(.*)$/.exec(s);
+    if (m && !/\[\?[^\]]*$/.test(m[1])) { s = m[1]; op = m[2]; try { val = JSON.parse(m[3]); } catch (e) { val = m[3]; } }
+    while (i < s.length) {
+      var deep = false;
+      if (s.startsWith('..', i)) { deep = true; i += 2; } else if (s[i] === '.') i++;
+      if (s[i] === '[') {
+        var j = s.indexOf(']', i), inner = s.slice(i + 1, j < 0 ? s.length : j);
+        i = j < 0 ? s.length : j + 1;
+        if (inner === '*') steps.push({ any: true, deep: deep });
+        else if (/^-?\d+$/.test(inner)) steps.push({ key: inner, deep: deep });
+        else if (inner[0] === '?') {
+          var f = /^\?\.?([\w$.-]+)\s*(==|!=|\^=|\$=|\*=)?\s*(.*)$/.exec(inner);
+          if (!f) return null;
+          var want; try { want = f[3] === '' ? undefined : JSON.parse(f[3]); } catch (e) { want = f[3].replace(/^["']|["']$/g, ''); }
+          steps.push({ filter: { path: f[1].split('.'), op: f[2] || '', want: want }, deep: deep });
+        } else steps.push({ key: inner.replace(/^["']|["']$/g, ''), deep: deep });
+        continue;
+      }
+      var k = /^[^.[]+/.exec(s.slice(i));
+      if (!k) { if (s[i] === '*') { steps.push({ any: true, deep: deep }); i++; continue; } break; }
+      steps.push(k[0] === '*' ? { any: true, deep: deep } : { key: k[0], deep: deep });
+      i += k[0].length;
+    }
+    function get(o, path) { for (var q = 0; q < path.length; q++) { if (o == null || typeof o !== 'object') return undefined; o = o[path[q]]; } return o; }
+    function pass(f, o) {
+      if (o == null || typeof o !== 'object') return false;
+      var v = get(o, f.path);
+      switch (f.op) {
+        case '': return v !== undefined;
+        case '==': return v === f.want || String(v) === String(f.want);
+        case '!=': return v !== f.want;
+        case '^=': return typeof v === 'string' && v.indexOf(f.want) === 0;
+        case '$=': return typeof v === 'string' && v.slice(-String(f.want).length) === String(f.want);
+        case '*=': return typeof v === 'string' && v.indexOf(f.want) >= 0;
+      }
+      return false;
+    }
+    function children(o) { var out = []; if (o && typeof o === 'object') for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) out.push({ p: o, k: k, v: o[k] }); return out; }
+    function descendants(o, out) { children(o).forEach(function (c) { out.push(c); descendants(c.v, out); }); return out; }
+    return function (root, trusted) {
+      if (!steps.length || root == null || typeof root !== 'object') return root;
+      var cur = [{ p: null, k: null, v: root }];
+      steps.forEach(function (st) {
+        var next = [];
+        cur.forEach(function (c) {
+          var pool = st.deep ? descendants(c.v, []) : children(c.v);
+          pool.forEach(function (x) {
+            if (st.any) next.push(x);
+            else if (st.filter) { if (pass(st.filter, x.v)) next.push(x); }
+            else if (String(x.k) === st.key) next.push(x);
+          });
+        });
+        cur = next;
+      });
+      if (op && !trusted) return root;
+      cur.reverse().forEach(function (c) {
+        if (!c.p) return;
+        if (op === '=') c.p[c.k] = val;
+        else if (op === '+=') { if (c.v && typeof c.v === 'object' && val && typeof val === 'object') Object.assign(c.v, val); }
+        else if (Array.isArray(c.p)) c.p.splice(Number(c.k), 1);
+        else delete c.p[c.k];
+      });
+      return root;
+    };
+  }
+
+  // Text of fetch and XMLHttpRequest responses changed on the way in.
+  function fetchText(m, fn) {
+    var orig = W.fetch;
+    var f = function (input, init) {
+      var info = fetchInfo(input, init);
+      var p = orig.apply(this, arguments);
+      if (!m(info)) return p;
+      return p.then(function (resp) {
+        return resp.clone().text().then(function (t) {
+          var out = fn(t);
+          if (out === t) return resp;
+          return new Response(out, { status: resp.status, statusText: resp.statusText, headers: resp.headers });
+        }, function () { return resp; });
+      });
+    };
+    if (!skipToString) try { f.toString = function () { return orig.toString(); }; } catch (e) { }
+    W.fetch = f;
+  }
+  function xhrText(m, fn) {
+    var P = XMLHttpRequest.prototype, open = P.open, send = P.send;
+    var getText = Object.getOwnPropertyDescriptor(P, 'responseText').get;
+    var getResp = Object.getOwnPropertyDescriptor(P, 'response').get;
+    P.open = function (method, url) { this.__aspidaTx = { method: method, url: String(url) }; return open.apply(this, arguments); };
+    P.send = function () {
+      var x = this, req = x.__aspidaTx || {};
+      if (m(req)) {
+        var cache = null;
+        var changed = function () { if (cache === null) { var t = getText.call(x); try { cache = fn(t); } catch (e) { cache = t; } } return cache; };
+        define(x, 'responseText', { get: function () { return x.readyState === 4 ? changed() : getText.call(x); } });
+        define(x, 'response', {
+          get: function () {
+            if (x.readyState !== 4) return getResp.call(x);
+            if (x.responseType === 'json') { try { return JSON.parse(changed()); } catch (e) { return getResp.call(x); } }
+            if (x.responseType === '' || x.responseType === 'text') return changed();
+            return getResp.call(x);
+          }
+        });
+      }
+      return send.apply(this, arguments);
+    };
+  }
+  function urlMatch(s) { return requestMatcher(s); }
+  function replacer(pattern, repl) {
+    var re = /^\/.*\/[a-z]*$/.test(pattern) ? (function () { var k = pattern.lastIndexOf('/'); try { return new RegExp(pattern.slice(1, k), pattern.slice(k + 1) || 'g'); } catch (e) { return null; } })() : null;
+    return function (t) {
+      if (typeof t !== 'string') return t;
+      if (re) return t.replace(re, repl);
+      return t.split(pattern).join(repl);
+    };
+  }
   var timers = { setTimeout: [], setInterval: [] };
   function hookTimer(name) {
     var orig = W[name];
@@ -457,7 +630,7 @@
       return orig.apply(this, args);
     };
     f.__aspida = true;
-    try { f.toString = function () { return orig.toString(); }; } catch (e) { }
+    if (!skipToString) try { f.toString = function () { return orig.toString(); }; } catch (e) { }
     W[name] = f;
   }
 
@@ -565,8 +738,8 @@
         return orig.apply(W, arguments);
       };
     },
-    'prevent-fetch': function (a) {
-      var body = a[1] === 'emptyArr' ? '[]' : a[1] === 'emptyStr' ? '' : '{}';
+    'prevent-fetch': function (a, trusted) {
+      var body = a[1] === 'emptyArr' ? '[]' : a[1] === 'emptyStr' ? '' : trusted && a[1] ? a[1] : '{}';
       fetchRules.push({ m: requestMatcher(a[0]), body: body });
       hookFetch();
     },
@@ -582,6 +755,374 @@
     },
     'json-prune-fetch-response': function (a) { prunedFetch.push({ m: requestMatcher(a[2]), prune: makePruner(a) }); hookFetch(); },
     'json-prune-xhr-response': function (a) { xhrPrune.push({ m: requestMatcher(a[2]), prune: makePruner(a) }); hookXhr(); },
+
+    'replace-argument': function (a, trusted) {
+      if (!trusted) return;
+      var pos = parseInt(a[1], 10), raw = a[2] || '', ex = pairs(a.slice(3)), cond = ex.condition ? toRe(ex.condition) : null;
+      var val, repl = null;
+      if (/^json:/.test(raw)) { try { val = JSON.parse(raw.slice(5)); } catch (e) { return; } }
+      else if (/^repl:\//.test(raw)) { var parts = raw.slice(6).split('/'); repl = { re: new RegExp(parts[0], parts[2] || ''), to: parts[1] || '' }; }
+      else val = constValue(raw, true);
+      wrapMethod(a[0], function (orig) {
+        return function () {
+          var args = Array.prototype.slice.call(arguments), i = pos < 0 ? args.length + pos : pos;
+          if (i >= 0 && (!cond || cond.test(String(args[i])))) args[i] = repl ? String(args[i]).replace(repl.re, repl.to) : val;
+          return orig.apply(this, args);
+        };
+      });
+    },
+    'suppress-native-method': function (a, trusted) {
+      if (!trusted) return;
+      var sig = (a[1] || '').split('|').map(function (x) { return x === '*' || x === '' ? null : toRe(x); }), how = a[2] || 'abort';
+      wrapMethod(a[0], function (orig) {
+        return function () {
+          for (var i = 0; i < sig.length; i++) {
+            if (sig[i] && !sig[i].test(argText(arguments[i]))) return orig.apply(this, arguments);
+          }
+          if (how === 'abort') throw new ReferenceError('aspida');
+          return undefined;
+        };
+      });
+    },
+    'prevent-dom-bypass': function (a, trusted) {
+      if (!trusted) return;
+      var target = a[1];
+      wrapMethod(a[0], function (orig) {
+        return function () {
+          var r = orig.apply(this, arguments);
+          Array.prototype.forEach.call(arguments, function (n) {
+            if (!n || n.nodeType !== 1) return;
+            var frames = n.tagName === 'IFRAME' ? [n] : Array.prototype.slice.call(n.querySelectorAll ? n.querySelectorAll('iframe') : []);
+            frames.forEach(function (f) {
+              try {
+                var cw = f.contentWindow;
+                if (!cw) return;
+                if (target) { var r2 = resolveChain(target); if (r2) { var rw = target.split('.'), o = cw; for (var i = 0; i < rw.length - 1; i++) o = o[rw[i]]; o[rw[rw.length - 1]] = r2.o[r2.p]; } }
+                else define(f, 'contentWindow', { get: function () { return W; } });
+              } catch (e) { }
+            });
+          });
+          return r;
+        };
+      });
+    },
+    'href-sanitizer': function (a) {
+      var sel = a[0], source = a[1] || 'text', steps = a.slice(2);
+      function clean(el) {
+        var v = null;
+        if (source === 'text') v = (el.textContent || '').trim();
+        else if (/^\[.+\]$/.test(source)) v = el.getAttribute(source.slice(1, -1));
+        else if (source[0] === '?') { try { v = new URL(el.href).searchParams.get(source.slice(1)); } catch (e) { } }
+        if (!v) return;
+        steps.forEach(function (st) {
+          try {
+            if (st === 'base64decode' || st === '-base64') v = atob(v);
+            else if (st === '-safebase64') v = atob(v.replace(/-/g, '+').replace(/_/g, '/'));
+            else if (st === '-uricomponent') v = decodeURIComponent(v);
+          } catch (e) { v = null; }
+        });
+        if (v && /^https?:\/\//.test(v)) el.setAttribute('href', v);
+      }
+      watch(function () { query(sel).forEach(clean); }, true);
+    },
+    'create-html': function (a, trusted) {
+      if (!trusted || !a[1]) return;
+      var done = false, ms = parseInt(a[2], 10);
+      watch(function () {
+        if (done) return;
+        var p = a[0] === 'html' ? D.documentElement : a[0] === 'head' ? D.head : a[0] === 'body' ? D.body : D.querySelector(a[0]);
+        if (!p) return;
+        done = true;
+        var box = D.createElement('template');
+        box.innerHTML = a[1];
+        var nodes = Array.prototype.slice.call(box.content.childNodes);
+        nodes.forEach(function (n) { p.appendChild(n); });
+        if (ms > 0) setTimeout(function () { nodes.forEach(function (n) { n.remove(); }); }, ms);
+      }, true);
+    },
+    'override-element-method': function (a, trusted) {
+      if (!trusted) return;
+      var sel = a[1], how = a[2] || '';
+      wrapMethod(a[0], function (orig) {
+        return function () {
+          var hit = false;
+          try { hit = !sel || this.matches && this.matches(sel); } catch (e) { }
+          if (!hit) return orig.apply(this, arguments);
+          if (how === 'throw') throw new ReferenceError('aspida');
+          return undefined;
+        };
+      });
+    },
+    'replace-outbound-text': function (a, trusted) {
+      if (!trusted) return;
+      var rep = replacer(a[1] || '', a[2] || ''), ex = pairs(a.slice(3)), cond = ex.condition ? toRe(ex.condition) : null;
+      wrapMethod(a[0], function (orig) {
+        return function () {
+          var r = orig.apply(this, arguments);
+          if (typeof r !== 'string' || cond && !cond.test(r)) return r;
+          return rep(r);
+        };
+      });
+    },
+    'replace-fetch-response': function (a, trusted) {
+      if (!trusted) return;
+      fetchText(urlMatch(a[2]), replacer(a[0] || '', a[1] || ''));
+    },
+    'replace-xhr-response': function (a, trusted) {
+      if (!trusted) return;
+      xhrText(urlMatch(a[2]), replacer(a[0] || '', a[1] || ''));
+    },
+    'json-edit': function (a, trusted) {
+      var q = jsonq(a[0]);
+      if (!q) return;
+      var parse = JSON.parse;
+      JSON.parse = function () { return q(parse.apply(this, arguments), trusted); };
+      try { var rj = Response.prototype.json; Response.prototype.json = function () { return rj.apply(this, arguments).then(function (o) { return q(o, trusted); }); }; } catch (e) { }
+    },
+    'json-edit-fetch-response': function (a, trusted) {
+      var q = jsonq(a[0]), ex = pairs(a.slice(1));
+      if (!q) return;
+      fetchText(urlMatch(ex.propsToMatch || a[1]), function (t) { try { return JSON.stringify(q(JSON.parse(t), trusted)); } catch (e) { return t; } });
+    },
+    'json-edit-xhr-response': function (a, trusted) {
+      var q = jsonq(a[0]), ex = pairs(a.slice(1));
+      if (!q) return;
+      xhrText(urlMatch(ex.propsToMatch || a[1]), function (t) { try { return JSON.stringify(q(JSON.parse(t), trusted)); } catch (e) { return t; } });
+    },
+    'jsonl-edit-xhr-response': function (a, trusted) {
+      var q = jsonq(a[0]), ex = pairs(a.slice(1));
+      if (!q) return;
+      xhrText(urlMatch(ex.propsToMatch || a[1]), function (t) {
+        return t.split('\n').map(function (l) { if (!l.trim()) return l; try { return JSON.stringify(q(JSON.parse(l), trusted)); } catch (e) { return l; } }).join('\n');
+      });
+    },
+    'xml-prune': function (a) {
+      var sel = a[0], check = a[1], m = urlMatch(a[2]);
+      function prune(t) {
+        if (typeof t !== 'string' || t.indexOf('<') < 0) return t;
+        try {
+          var doc = new DOMParser().parseFromString(t, 'text/xml');
+          if (doc.querySelector('parsererror')) return t;
+          var find = function (s) {
+            var x = /^xpath\((.+)\)$/.exec(s);
+            if (!x) return Array.prototype.slice.call(doc.querySelectorAll(s));
+            var it = doc.evaluate(x[1], doc, null, 7, null), out = [];
+            for (var i = 0; i < it.snapshotLength; i++) out.push(it.snapshotItem(i));
+            return out;
+          };
+          if (check && !find(check).length) return t;
+          var nodes = find(sel);
+          if (!nodes.length) return t;
+          nodes.forEach(function (n) { if (n.nodeType === 2) n.ownerElement.removeAttribute(n.nodeName); else if (n.parentNode) n.parentNode.removeChild(n); });
+          return new XMLSerializer().serializeToString(doc);
+        } catch (e) { return t; }
+      }
+      fetchText(m, prune); xhrText(m, prune);
+    },
+    'm3u-prune': function (a) {
+      var pat = a[0] || '', m = urlMatch(a[1]);
+      var re = /^\/.*\/[a-z]*$/.test(pat) ? (function () { var k = pat.lastIndexOf('/'); try { return new RegExp(pat.slice(1, k), pat.slice(k + 1)); } catch (e) { return null; } })() : null;
+      function prune(t) {
+        if (typeof t !== 'string' || t.indexOf('#EXTM3U') < 0) return t;
+        if (re && /\\n|\[\\s\\S\]/.test(re.source)) return t.replace(new RegExp(re.source, re.flags.indexOf('g') < 0 ? re.flags + 'g' : re.flags), '');
+        var lines = t.split('\n'), out = [];
+        for (var i = 0; i < lines.length; i++) {
+          var l = lines[i];
+          if (l && l[0] !== '#' && (re ? re.test(l) : l.indexOf(pat) >= 0)) {
+            while (out.length && /^#EXT(INF|-X-(BYTERANGE|DISCONTINUITY|PROGRAM-DATE-TIME|CUE|DATERANGE|KEY|MAP))/.test(out[out.length - 1])) out.pop();
+            continue;
+          }
+          out.push(l);
+        }
+        return out.join('\n');
+      }
+      fetchText(m, prune); xhrText(m, prune);
+    },
+    'refresh-defuser': function (a) {
+      var done = false;
+      var defuse = function () {
+        if (done) return;
+        var m = D.querySelector('meta[http-equiv="refresh" i][content]');
+        if (!m) return;
+        done = true;
+        var ms = Math.max(parseFloat(a[0] || m.getAttribute('content')) || 0, 0) * 1000;
+        m.remove();
+        setTimeout(function () { try { W.stop(); } catch (e) { } }, ms);
+      };
+      defuse();
+      if (D.readyState === 'loading') D.addEventListener('DOMContentLoaded', defuse, { once: true });
+    },
+    'no-requestAnimationFrame-if': function (a) {
+      var m = matcher(a[0] || '');
+      wrapMethod('requestAnimationFrame', function (orig) {
+        return function (fn) { if (m(fnText(fn))) return 0; return orig.apply(this, arguments); };
+      });
+    },
+    'prevent-innerHTML': function (a) {
+      var sel = a[0], m = a[1] ? toRe(a[1]) : null;
+      var d = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+      if (!d || !d.set) return;
+      Object.defineProperty(Element.prototype, 'innerHTML', {
+        configurable: true, enumerable: d.enumerable, get: d.get,
+        set: function (v) {
+          var hit = (!sel || (function (el) { try { return el.matches(sel); } catch (e) { return false; } })(this)) && (!m || m.test(String(v)));
+          if (hit) return;
+          return d.set.call(this, v);
+        }
+      });
+    },
+    'spoof-css': function (a) {
+      var sel = a[0], props = pairs(a.slice(1));
+      var gcs = W.getComputedStyle;
+      W.getComputedStyle = function (el) {
+        var st = gcs.apply(this, arguments), hit = false;
+        try { hit = el && el.matches && el.matches(sel); } catch (e) { }
+        if (!hit) return st;
+        return new Proxy(st, {
+          get: function (t, k) {
+            var dash = typeof k === 'string' ? k.replace(/[A-Z]/g, function (c) { return '-' + c.toLowerCase(); }) : k;
+            if (typeof k === 'string' && (k in props || dash in props)) return props[k in props ? k : dash];
+            if (k === 'getPropertyValue') return function (n) { return n in props ? props[n] : t.getPropertyValue(n); };
+            var v = t[k];
+            return typeof v === 'function' ? v.bind(t) : v;
+          }
+        });
+      };
+    },
+    'disable-newtab-links': function () {
+      D.addEventListener('click', function (e) {
+        var t = e.target && e.target.closest ? e.target.closest('a[target="_blank"]') : null;
+        if (t && t.href) { e.preventDefault(); location.href = t.href; }
+      }, true);
+    },
+    'alert-buster': function () { W.alert = function () { }; },
+    'prevent-dialog': function (a) {
+      watch(function () { query(a[0] || 'dialog').forEach(function (d) { try { d.close && d.close(); } catch (e) { } d.remove(); }); }, false);
+    },
+    'window-close-if': function (a) {
+      if (!a[0] || toRe(a[0]).test(location.href)) { try { W.close(); } catch (e) { } }
+    },
+    'prevent-canvas': function (a) {
+      var m = matcher(a[0] || '');
+      wrapMethod('HTMLCanvasElement.prototype.getContext', function (orig) {
+        return function (type) { if (m(String(type))) return null; return orig.apply(this, arguments); };
+      });
+    },
+    'prevent-navigation': function (a) {
+      if (!W.navigation) return;
+      var pat = a[0] || '';
+      W.navigation.addEventListener('navigate', function (e) {
+        var u = e.destination && e.destination.url;
+        if (!u || !e.cancelable) return;
+        if (pat === 'location.href' ? u === location.href : toRe(pat).test(u)) e.preventDefault();
+      });
+    },
+    'fingerprint2': function () {
+      var F = function () { };
+      F.get = function (o, cb) { (cb || o)([], []); };
+      F.getPromise = function () { return Promise.resolve([]); };
+      F.getV18 = F.get;
+      F.x64hash128 = function () { return ''; };
+      F.prototype.get = function (cb) { setTimeout(function () { cb('', []); }, 1); };
+      define(W, 'Fingerprint2', { value: F, writable: true });
+    },
+
+    'edit-inbound-object': function (a, trusted) {
+      if (!trusted) return;
+      var pos = parseInt(a[1], 10), q = jsonq(a[2]);
+      if (!q) return;
+      wrapMethod(a[0], function (orig) {
+        return function () {
+          var args = Array.prototype.slice.call(arguments), i = pos < 0 ? args.length + pos : pos;
+          if (args[i] && typeof args[i] === 'object') {
+            try { args[i] = q(JSON.parse(JSON.stringify(args[i])), true); } catch (e) { }
+          }
+          return orig.apply(this, args);
+        };
+      });
+    },
+    'edit-object-on-setter': function (a, trusted) {
+      var q = jsonq(String(a[1] || '').replace(/^v2:/, ''));
+      if (!q || !a[0]) return;
+      var parts = a[0].split('.'), last = parts.pop(), owner = W;
+      var hook = function (o) {
+        var cur = o[last];
+        define(o, last, {
+          enumerable: true,
+          get: function () { return cur; },
+          set: function (v) { cur = v && typeof v === 'object' ? q(v, trusted) : v; }
+        });
+        if (cur && typeof cur === 'object') q(cur, trusted);
+      };
+      if (!parts.length) hook(owner); else trap(owner, parts.join('.') + '.' + last, function (o) { hook(o); });
+    },
+    'prevent-clipboard-write': function (a) {
+      var m = a[0] ? toRe(a[0]) : null;
+      try {
+        var C = navigator.clipboard && Object.getPrototypeOf(navigator.clipboard);
+        if (C && C.writeText) {
+          var wt = C.writeText;
+          C.writeText = function (t) { if (!m || m.test(String(t))) return Promise.resolve(); return wt.apply(this, arguments); };
+        }
+      } catch (e) { }
+      D.addEventListener('copy', function (e) {
+        try { var t = e.clipboardData && e.clipboardData.getData('text/plain'); if (t && m && m.test(t)) e.preventDefault(); } catch (x) { }
+      }, true);
+      var ec = D.execCommand;
+      D.execCommand = function (cmd) {
+        if (String(cmd).toLowerCase() === 'copy') {
+          var sel = String(W.getSelection ? W.getSelection() : '');
+          var ae = D.activeElement, v = ae && 'value' in ae ? String(ae.value) : '';
+          if (!m || m.test(sel) || m.test(v)) return false;
+        }
+        return ec.apply(this, arguments);
+      };
+    },
+    'json-edit-fetch-request': function (a, trusted) {
+      var q = jsonq(a[0]), ex = pairs(a.slice(1)), m = urlMatch(ex.propsToMatch || a[1]);
+      if (!q) return;
+      var orig = W.fetch;
+      W.fetch = function (input, init) {
+        try {
+          if (init && typeof init.body === 'string' && m(fetchInfo(input, init))) {
+            var o = JSON.parse(init.body);
+            init = Object.assign({}, init, { body: JSON.stringify(q(o, trusted)) });
+            return orig.call(this, input, init);
+          }
+        } catch (e) { }
+        return orig.apply(this, arguments);
+      };
+    },
+    'mpegdash-prune': function (a) {
+      var sel = a[0], m = urlMatch(a[1]);
+      function prune(t) {
+        if (typeof t !== 'string' || t.indexOf('<MPD') < 0) return t;
+        try {
+          var doc = new DOMParser().parseFromString(t, 'text/xml');
+          var hit = doc.querySelectorAll(sel);
+          if (!hit.length) return t;
+          hit.forEach(function (n) { n.remove(); });
+          return new XMLSerializer().serializeToString(doc);
+        } catch (e) { return t; }
+      }
+      fetchText(m, prune); xhrText(m, prune);
+    },
+
+    'proxy-apply-config': function () { /* read above */ },
+    'multiup': function () {
+      // Download buttons inside forms that carry the real link: follow the link instead.
+      D.addEventListener('click', function (ev) {
+        var t = ev.target && ev.target.closest ? ev.target.closest('button[link]') : null;
+        if (!t) return;
+        var form = t.closest('form');
+        if (!form || form !== t.parentElement) return;
+        var link = (t.getAttribute('link') || '').trim();
+        if (!/^https?:\/\//.test(link)) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        location.href = link;
+      }, true);
+    },
     'aspida-popups': function (a) {
       // Pop-up and pop-under ad tabs: never opened (window.open, or a link clicked by a script).
       var res = [];
@@ -654,14 +1195,123 @@
       }, true);
     },
     'aspida-generic': function () {
-      // Switch on the hiding rules for every site once the page has started (as uBlock does).
-      function on() { var st = D.getElementById('aspida-g'); if (st) st.media = 'all'; }
+      // Switch on the hiding rules for every site once the page has started (as uBlock does),
+      // then ask Aspida for the rules of class and id names that appear later (boxes added by
+      // scripts). The answer comes from Aspida itself, on the page's own site.
+      var asked = Object.create(null), waiting = [], timer = null, frames = [], fnum = 0, frameEls = Object.create(null);
+      function noteFrame(el) {
+        // Frames: Aspida says which ones it blocks, so they are hidden (as uBlock does)
+        // instead of showing an "Unable to connect" box.
+        if (el.tagName !== 'IFRAME' && el.tagName !== 'FRAME') return;
+        var s = el.src || el.getAttribute('src') || (el.hasAttribute('srcdoc') ? 'srcdoc' : 'about:blank');
+        if (s.length > 2000 || el.__aspidaSrc === s) return;
+        el.__aspidaSrc = s;
+        var n = el.getAttribute('data-aspida-f');
+        if (!n) { n = String(++fnum); el.setAttribute('data-aspida-f', n); }
+        frameEls[n] = el;
+        frames.push(n + ' ' + s);
+      }
+      function note(el) {
+        if (!el || el.nodeType !== 1) return;
+        noteFrame(el);
+        if (el.id && !asked[el.id]) { asked[el.id] = 1; waiting.push(el.id); }
+        var cl = el.classList;
+        if (cl) for (var i = 0; i < cl.length; i++) if (!asked[cl[i]]) { asked[cl[i]] = 1; waiting.push(cl[i]); }
+      }
+      function send() {
+        timer = null;
+        var st = D.getElementById('aspida-g');
+        while (waiting.length) {
+          var part = waiting.splice(0, 150).filter(function (w) { return w.length <= 80 && !/\s/.test(w); });
+          if (!part.length) continue;
+          var l = D.createElement('link');
+          l.rel = 'stylesheet';
+          if (st && st.nonce) l.nonce = st.nonce;
+          l.href = location.origin + '/__aspida-hide__?w=' + encodeURIComponent(part.join(' '));
+          (D.head || D.documentElement).appendChild(l);
+        }
+        while (frames.length) {
+          var fl = D.createElement('link');
+          fl.rel = 'stylesheet';
+          if (st && st.nonce) fl.nonce = st.nonce;
+          fl.href = location.origin + '/__aspida-hide__?f=' + encodeURIComponent(frames.splice(0, 10).join('\n'));
+          fl.onload = function () {
+            // Also hide them directly (the style sheet can't reach inside shadow roots).
+            try {
+              var rules = this.sheet.cssRules;
+              for (var r = 0; r < rules.length; r++) {
+                var m = /data-aspida-f="(\d+)"/.exec(rules[r].selectorText || '');
+                if (m && frameEls[m[1]]) frameEls[m[1]].style.setProperty('display', 'none', 'important');
+              }
+            } catch (e) { }
+          };
+          (D.head || D.documentElement).appendChild(fl);
+        }
+      }
+      function later() { if (!timer && (waiting.length || frames.length)) timer = setTimeout(send, 200); }
+      function on() {
+        var st = D.getElementById('aspida-g');
+        if (st) st.media = 'all';
+        if (!/^https?:$/.test(location.protocol)) return;
+        var all = D.querySelectorAll('[id],[class],iframe,frame');
+        for (var i = 0; i < all.length; i++) note(all[i]);
+        later();
+        // Frames inside sealed page parts (open shadow roots) aren't seen by the watcher:
+        // look for them a few times.
+        var shadowScan = function () {
+          var walk = function (root) {
+            var els = root.querySelectorAll('*');
+            for (var k = 0; k < els.length; k++) {
+              var sr = els[k].shadowRoot;
+              if (sr) { var fr = sr.querySelectorAll('iframe,frame'); for (var q = 0; q < fr.length; q++) noteFrame(fr[q]); walk(sr); }
+            }
+          };
+          try { walk(D); } catch (e) { }
+          later();
+        };
+        [1000, 3000, 6000].forEach(function (ms) { setTimeout(shadowScan, ms); });
+        try {
+          new MutationObserver(function (ms) {
+            for (var i = 0; i < ms.length; i++) {
+              var m = ms[i];
+              if (m.type === 'attributes') { note(m.target); continue; }
+              for (var j = 0; j < m.addedNodes.length; j++) {
+                var n = m.addedNodes[j];
+                if (n.nodeType !== 1) continue;
+                note(n);
+                if (n.firstElementChild) { var sub = n.querySelectorAll('[id],[class],iframe,frame'); for (var k = 0; k < sub.length; k++) note(sub[k]); }
+              }
+            }
+            later();
+          }).observe(D.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['id', 'class', 'src'] });
+        } catch (e) { }
+      }
       if (D.readyState === 'loading') D.addEventListener('DOMContentLoaded', function () { setTimeout(on, GENERIC_DELAY); });
       else setTimeout(on, GENERIC_DELAY);
     },
     'aspida-hide': function (a) {
       var sel = a[0], action = a[1] || 'hide', css = a[2] || '';
-      watch(function () { select(sel, D).forEach(function (el) { hideEl(el, action, css); }); }, true);
+      if (action === 'others') {
+        // Hide everything but these (and what is around and inside them).
+        watch(function () {
+          var keep = select(sel, D);
+          if (!keep.length) return;
+          var mark = new Set();
+          keep.forEach(function (el) { for (var e = el; e; e = e.parentElement) mark.add(e); });
+          D.querySelectorAll('body *').forEach(function (el) {
+            if (mark.has(el) || /^(SCRIPT|STYLE|LINK|META)$/.test(el.tagName)) return;
+            for (var k = 0; k < keep.length; k++) if (keep[k].contains(el)) return;
+            el.style.setProperty('display', 'none', 'important');
+          });
+        }, true);
+        return;
+      }
+      var run = function () { select(sel, D).forEach(function (el) { hideEl(el, action, css); }); };
+      watch(run, true);
+      if (sel.indexOf(':shadow(') >= 0) {
+        // Shadow parts change without the page noticing: look again now and then for a minute.
+        var n = 0, iv = setInterval(function () { run(); if (++n >= 40) clearInterval(iv); }, 1500);
+      }
     },
     'hide-in-shadow-dom': function (a) {
       var sel = a[0]; if (!sel) return;

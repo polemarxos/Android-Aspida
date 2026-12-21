@@ -56,8 +56,8 @@ type diagStats struct {
 	tcpDials, tcpDialFailed, udpDialFailed atomic.Int64
 	tcpDialTime                            timing
 
-	quicChecked, quicNamed, quicNoName, quicBlocked atomic.Int64
-	quicHold                                        timing
+	quicChecked, quicNamed, quicNoName, quicBlocked, quicForeign atomic.Int64
+	quicHold                                                     timing
 
 	v6Refused, unreachableSent, resetsSent atomic.Int64
 	wgHandshakes, wgRetries                atomic.Int64
@@ -249,7 +249,7 @@ func Diagnostics() string {
 		"dns":                        map[string]any{"forwarded": d.dnsForwarded.Load(), "answered": d.dnsAnswered.Load(), "no_answer_5s": d.dnsLost.Load(), "ipv6_lookups_skipped": d.aaaaSkipped.Load(), "answer_time": d.dnsTime.report(), "upstream": upstreamDNS().String()},
 		"direct_tcp":                 map[string]any{"dials": d.tcpDials.Load(), "failed": d.tcpDialFailed.Load(), "connect_time": d.tcpDialTime.report()},
 		"direct_udp":                 map[string]int64{"dial_failed": d.udpDialFailed.Load()},
-		"quic":                       map[string]any{"checked": d.quicChecked.Load(), "name_found": d.quicNamed.Load(), "no_name": d.quicNoName.Load(), "blocked": d.quicBlocked.Load(), "hold_time": d.quicHold.report()},
+		"quic":                       map[string]any{"checked": d.quicChecked.Load(), "name_found": d.quicNamed.Load(), "no_name": d.quicNoName.Load(), "blocked": d.quicBlocked.Load(), "other_version_refused": d.quicForeign.Load(), "hold_time": d.quicHold.report()},
 		"https_filtered_connections": d.httpsFiltered.Load(),
 		"http_filtered_connections":  d.httpFiltered.Load(),
 		"https_status":               json.RawMessage(HTTPSStatus()),

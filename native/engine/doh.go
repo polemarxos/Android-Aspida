@@ -65,6 +65,12 @@ func (e *Engine) serveDoH(client net.Conn, sni string, uid int, cfg *httpsConfig
 }
 
 func (e *Engine) dohRequest(w http.ResponseWriter, r *http.Request, uid int) {
+	if r.Header.Get("Sec-Fetch-Mode") != "" || r.Header.Get("Origin") != "" {
+		// Asked by a web page, not by the browser's own resolver: a page (an ad script) using
+		// encrypted DNS to get around the blocking. It fails, as with uBlock.
+		diag.step("doh_from_page_stopped")
+		panic(http.ErrAbortHandler)
+	}
 	var msg []byte
 	switch r.Method {
 	case http.MethodGet:
@@ -118,7 +124,7 @@ func (e *Engine) answerDNS(uid int, msg []byte) ([]byte, error) {
 	o := opts.Load()
 	if uid%100000 >= 10000 && fwBlocked(uid) {
 		act = ActFirewall
-	} else if o.AdBlock && blocklist.Load().Blocked(q.name) {
+	} else if o.AdBlock && blocklist.Load().Blocked(q.name) && !browserHandles(uid, q.name) {
 		act = ActAd
 	}
 	Log.add(Event{UID: uid, Kind: "dns", Host: q.name, Act: act, QType: int(q.qtype)})

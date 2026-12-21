@@ -73,8 +73,10 @@ func TestHTTPFilter(t *testing.T) {
 	if !strings.Contains(body, ".ad-box{display:none!important}") || !strings.Contains(body, ".sponsor{") || !strings.Contains(body, "<p>text</p>") {
 		t.Fatalf("page not changed:\n%s", body)
 	}
-	if resp, _ := get(t, c, base+"/ads/x.js", "script"); resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("ad script: %d", resp.StatusCode)
+	// A blocked script fails to load (an error status, so the page's other files on the
+	// same connection are not disturbed), as with uBlock.
+	if resp, _ := get(t, c, base+"/ads/x.js", "script"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("ad script: %d (want 403)", resp.StatusCode)
 	}
 	if resp, body := get(t, c, base+"/ok.js", "script"); resp.StatusCode != 200 || body != "ok site.test /ok.js" {
 		t.Fatalf("normal script: %d %q", resp.StatusCode, body)

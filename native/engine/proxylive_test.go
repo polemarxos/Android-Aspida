@@ -45,7 +45,7 @@ func TestLiveProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	const uid = 10388
-	SetOptions(fmt.Sprintf(`{"adblock":true,"sni":true,"dns":["127.0.0.1"],"log":true,"https":true,"browsers":[%d]}`, uid))
+	SetOptions(fmt.Sprintf(`{"adblock":true,"sni":true,"dns":["127.0.0.1"],"log":true,"https":true,"blockDoh":true,"browsers":[%d]}`, uid))
 
 	// Fake addresses stand for names; real connections go through the session's proxy.
 	var mu sync.Mutex
@@ -72,6 +72,7 @@ func TestLiveProxy(t *testing.T) {
 		return c, nil
 	}
 	testNoRejects = true
+	testEmptyBlocked = os.Getenv("ASPIDA_LIVE_EMPTY") != ""
 	defer func() { testDial = nil; testNoRejects = false }()
 	e := &Engine{}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -95,7 +96,7 @@ func TestLiveProxy(t *testing.T) {
 				}
 				host, port, _ := net.SplitHostPort(req.Host)
 				// What DNS / server-name blocking does on the phone.
-				if blocklist.Load().Blocked(host) {
+				if blocklist.Load().Blocked(host) && !pageFilter.Load().HandlesServer(host) {
 					mu.Lock()
 					blocked++
 					mu.Unlock()

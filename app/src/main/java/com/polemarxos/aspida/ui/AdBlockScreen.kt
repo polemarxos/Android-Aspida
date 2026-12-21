@@ -21,6 +21,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Cookie
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -68,10 +72,13 @@ import kotlinx.coroutines.launch
 import java.text.NumberFormat
 
 private fun ListCategory.icon(): ImageVector = when (this) {
+    ListCategory.BUILTIN -> Icons.Default.Shield
     ListCategory.ADS -> Icons.Default.Campaign
-    ListCategory.TRACKERS -> Icons.Default.TrackChanges
-    ListCategory.SOCIAL -> Icons.Default.Share
+    ListCategory.PRIVACY -> Icons.Default.TrackChanges
+    ListCategory.MULTIPURPOSE -> Icons.Default.Dns
+    ListCategory.COOKIES -> Icons.Default.Cookie
     ListCategory.ANNOYANCES -> Icons.Default.WebAssetOff
+    ListCategory.REGIONS -> Icons.Default.Translate
 }
 
 @Composable
@@ -204,8 +211,8 @@ private fun ListRow(l: BlockList, enabled: Boolean, onChange: (Boolean) -> Unit)
             Text(l.name, style = MaterialTheme.typography.bodyLarge)
             Text(l.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val info = when {
-                l.asset != null -> if (count > 0) "${NumberFormat.getIntegerInstance().format(count)} servers · built in" else "Built in"
-                time > 0 -> "${NumberFormat.getIntegerInstance().format(count)} servers · updated ${timeAgo(time)}"
+                time > 0 && count > 0 -> "${NumberFormat.getIntegerInstance().format(count)} servers · updated ${timeAgo(time)}"
+                time > 0 -> "Updated ${timeAgo(time)}"
                 else -> "Downloads when turned on"
             }
             Text(info, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

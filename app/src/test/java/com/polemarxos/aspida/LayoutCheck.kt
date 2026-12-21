@@ -107,7 +107,7 @@ class LayoutCheck {
     }
 
     @Test fun adBlock() = shot("adblock", { AdBlockScreen() }) {
-        for (c in listOf("Ads", "Trackers", "Social widgets", "Annoyances")) click(c)
+        for (c in listOf("Built-in", "Ads", "Privacy", "Cookie notices", "Annoyances", "Regions, languages")) click(c)
     }
 
     @Test fun homeHint() {

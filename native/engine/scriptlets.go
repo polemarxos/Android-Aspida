@@ -59,9 +59,52 @@ func init() {
 		"trusted-set-session-storage-item": {"trusted-set-session-storage-item"},
 		"trusted-click-element":            {"trusted-click-element"},
 		"remove-node-text":                 {"rmnt", "remove-node-text"},
-		"trusted-replace-node-text":        {"trusted-replace-node-text", "rpnt", "replace-node-text"},
+		"trusted-replace-node-text":        {"trusted-replace-node-text", "rpnt", "replace-node-text", "trusted-rpnt"},
 		"prevent-eval-if":                  {"noeval-if", "prevent-eval-if"},
 		"prevent-element-src-loading":      {"prevent-element-src-loading"},
+		"trusted-replace-argument":         {"trusted-replace-argument"},
+		"trusted-suppress-native-method":   {"trusted-suppress-native-method"},
+		"trusted-prevent-dom-bypass":       {"trusted-prevent-dom-bypass"},
+		"href-sanitizer":                   {"href-sanitizer", "urlskip"},
+		"trusted-create-html":              {"trusted-create-html"},
+		"trusted-override-element-method":  {"trusted-override-element-method"},
+		"trusted-replace-outbound-text":    {"trusted-replace-outbound-text"},
+		"trusted-replace-fetch-response":   {"trusted-replace-fetch-response", "trusted-rpfr"},
+		"trusted-replace-xhr-response":     {"trusted-replace-xhr-response"},
+		"json-edit":                        {"json-edit"},
+		"trusted-json-edit":                {"trusted-json-edit"},
+		"json-edit-fetch-response":         {"json-edit-fetch-response"},
+		"trusted-json-edit-fetch-response": {"trusted-json-edit-fetch-response"},
+		"json-edit-xhr-response":           {"json-edit-xhr-response"},
+		"trusted-json-edit-xhr-response":   {"trusted-json-edit-xhr-response"},
+		"jsonl-edit-xhr-response":          {"jsonl-edit-xhr-response"},
+		"trusted-jsonl-edit-xhr-response":  {"trusted-jsonl-edit-xhr-response"},
+		"xml-prune":                        {"xml-prune"},
+		"m3u-prune":                        {"m3u-prune"},
+		"trusted-prevent-fetch":            {"trusted-prevent-fetch"},
+		"trusted-prevent-xhr":              {"trusted-prevent-xhr"},
+		"trusted-set-attr":                 {"trusted-set-attr"},
+		"refresh-defuser":                  {"refresh-defuser", "prevent-refresh"},
+		"no-requestAnimationFrame-if":      {"norafif", "no-requestAnimationFrame-if", "prevent-requestAnimationFrame"},
+		"prevent-innerHTML":                {"prevent-innerHTML"},
+		"spoof-css":                        {"spoof-css"},
+		"disable-newtab-links":             {"disable-newtab-links"},
+		"alert-buster":                     {"alert-buster"},
+		"prevent-dialog":                   {"prevent-dialog"},
+		"window-close-if":                  {"window-close-if"},
+		"prevent-canvas":                   {"prevent-canvas"},
+		"prevent-navigation":               {"prevent-navigation"},
+		"fingerprint2":                     {"fingerprint2"},
+		"trusted-edit-inbound-object":      {"trusted-edit-inbound-object"},
+		"edit-object-on-setter":            {"edit-object-on-setter"},
+		"trusted-edit-object-on-setter":    {"trusted-edit-object-on-setter"},
+		"prevent-clipboard-write":          {"prevent-clipboard-write"},
+		"json-edit-fetch-request":          {"json-edit-fetch-request"},
+		"trusted-json-edit-fetch-request":  {"trusted-json-edit-fetch-request"},
+		"mpegdash-prune":                   {"mpegdash-prune"},
+		"multiup":                          {"multiup"},
+		"google-ima":                       {"google-ima", "google-ima3"},
+		"proxy-apply-config":               {"proxy-apply-config"},
 	} {
 		for _, n := range names {
 			scriptletNames[n] = canon
@@ -149,10 +192,13 @@ func scriptletCall(args []string, ubo bool) string {
 		return ""
 	}
 	rest := args[1:]
-	if canon == "trusted-replace-node-text" && (name == "rpnt" || name == "replace-node-text") {
-		// uBO: (node, pattern, replacement); AdGuard: (node, textMatch, pattern, replacement).
-		if len(rest) < 3 {
+	if canon == "trusted-replace-node-text" && (ubo || name == "rpnt" || name == "replace-node-text" || name == "trusted-rpnt") {
+		// uBO: (node, pattern, replacement, …); AdGuard: (node, textMatch, pattern, replacement).
+		if len(rest) < 2 {
 			return ""
+		}
+		if len(rest) == 2 {
+			rest = append(rest, "") // no replacement: the text goes
 		}
 		rest = []string{rest[0], rest[1], rest[1], rest[2]}
 	}
@@ -269,6 +315,12 @@ func (pf *PageFilter) Scripts(host string) string {
 // pageScript is the inline script for a page and its CSP hash.
 func pageScript(calls string) (string, string) {
 	js := scriptletsJS + "(" + calls + ");"
+	if strings.Contains(calls, `["google-ima"]`) {
+		// The video-ad system stand-in, in the page itself (for players that load it their own way).
+		if si, ok := standInFile("google-ima.js", tScript); ok {
+			js = string(si.body) + "\n" + js
+		}
+	}
 	sum := sha256.Sum256([]byte(js))
 	return js, "sha256-" + base64.StdEncoding.EncodeToString(sum[:])
 }
@@ -319,7 +371,24 @@ func (pf *PageFilter) addProcedural(domains, sel, action, css string, exception 
 		pf.skip("hide: advanced, for every site")
 		return
 	}
-	for _, m := range []string{":watch-attr(", ":others(", ":matches-prop(", ":remove-attr(", ":remove-class(", ":-ext-", ":matches-media(", ":shadow(", "+js("} {
+	// Actions written at the end: take attributes or classes away, or hide everything else.
+	for _, a := range []string{"remove-attr", "remove-class"} {
+		if strings.HasSuffix(sel, ")") {
+			if i := strings.LastIndex(sel, ":"+a+"("); i > 0 && action == "hide" {
+				action, css, sel = a, strings.Trim(sel[i+len(a)+2:len(sel)-1], `"' `), sel[:i]
+			}
+		}
+	}
+	if strings.HasSuffix(sel, ":others()") && action == "hide" {
+		action, sel = "others", strings.TrimSuffix(sel, ":others()")
+	}
+	// :watch-attr() only says "check again when attributes change": the page script watches anyway.
+	if i := strings.Index(sel, ":watch-attr("); i >= 0 {
+		if j := strings.Index(sel[i:], ")"); j > 0 {
+			sel = sel[:i] + sel[i+j+1:]
+		}
+	}
+	for _, m := range []string{":matches-prop(", ":-ext-", "+js("} {
 		if strings.Contains(sel, m) {
 			pf.skip("hide: advanced, " + strings.Trim(m, ":(") + " (not supported)")
 			return

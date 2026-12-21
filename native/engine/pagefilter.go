@@ -16,6 +16,7 @@ import (
 // address (EasyList / AdGuard "network" rules with paths, file types and sites) and page parts
 // hidden with CSS (element hiding). Server-name rules are in Blocklist.
 type PageFilter struct {
+	mods *PageFilter // rules that change requests or responses (removeparam, csp, replace, …)
 	// Pop-up rules with an address pattern, also checked in the page itself (so ad tabs are
 	// never opened: a page can't close a tab it opened through a link).
 	popJS []popRule
@@ -42,6 +43,8 @@ type PageFilter struct {
 	// "server.com$image"-style rules (only file types): a lot of them (e-mail tracking pixels),
 	// so they are kept compactly by server name.
 	hostTypes map[string]uint16
+	// Servers named in exceptions or stand-in rules (see HandlesServer).
+	special map[string]bool
 
 	noCosmetic map[string]bool // $elemhide / $document exceptions: page left as it is
 	allowSite  map[string]bool // $document exceptions: nothing blocked on that site
@@ -97,8 +100,16 @@ type netRule struct {
 	domSet      map[string]bool // the same as sets, for quick checks
 	notSet      map[string]bool
 	important   bool
-	re          *regexp.Regexp // "/regular expression/" rules
-	denyAllow   []string       // denyallow=: never for requests to these servers
+	re          textMatcher // "/regular expression/" rules
+	denyAllow   []string    // denyallow=: never for requests to these servers
+	to, notTo   []string    // to=: only for requests to these servers (~: not these)
+	methods     []string    // method=: only for these (~: not these)
+	strict      int8        // strict1p: 1 (same host), strict3p: -1 (other host)
+	ip          string      // ipaddress=: the server's address (or /regex/ or lan/loopback)
+	hdrName     string      // requestheader=: a request header that must be there…
+	hdrValue    textMatcher // …with a value like this (nil: any value)
+	hdrNot      bool        // "~name": must not be there
+	mod         *modifier   // changes a request or response instead of blocking it
 }
 
 // Request describes one request seen by HTTPS filtering.
@@ -107,7 +118,13 @@ type Request struct {
 	Host       string
 	Type       int
 	ThirdParty bool
-	PageHost   string // the site the request is for (the page's host)
+	PageHost   string                   // the site the request is for (the page's host)
+	Method     string                   // GET, POST, … ("" = not known)
+	IP         string                   // the server's address ("" = not known)
+	Header     func(name string) string // the request's headers (nil = not known)
+	// The whole server is blocked by name (DNS lists): everything on it is blocked unless an
+	// exception allows it.
+	ServerBlocked bool
 
 	pageNames []string // PageHost, its parent domains and "name.*"
 }
@@ -142,6 +159,7 @@ func NewPageFilter() *PageFilter {
 		htmlSite: map[string][]*htmlRule{}, htmlExcept: map[string]map[string]bool{},
 		hideSite: map[string][]string{}, hideSiteNot: map[string][]string{}, hideByKey: map[string][]string{},
 		hideException: map[string]map[string]bool{}, genericExcept: map[string]bool{}, cssSite: map[string][]string{},
+		special: map[string]bool{},
 	}
 }
 
@@ -416,21 +434,87 @@ func isIdentChar(c byte) bool {
 
 // ---- network rules ----
 
+// optionNames are the "$…" options Aspida knows (types come from typeNames).
+var optionNames = map[string]bool{
+	"third-party": true, "3p": true, "first-party": true, "1p": true, "domain": true, "from": true,
+	"match-case": true, "important": true, "all": true, "popup": true, "popunder": true, "denyallow": true,
+	"to": true, "method": true, "strict1p": true, "strict3p": true, "ipaddress": true, "reason": true,
+	"cname": true, "removeparam": true, "queryprune": true, "urlskip": true, "csp": true, "permissions": true,
+	"replace": true, "uritransform": true, "header": true, "redirect": true, "redirect-rule": true,
+	"rewrite": true, "empty": true, "mp4": true, "inline-script": true, "inline-font": true,
+	"elemhide": true, "ehide": true, "generichide": true, "ghide": true, "specifichide": true, "shide": true,
+	"content": true, "jsinject": true, "extension": true, "urlblock": true, "genericblock": true,
+	"stealth": true, "network": true, "top": true, "document": true, "doc": true, "badfilter": true, "cookie": true,
+	"requestheader": true, "app": true, "hls": true, "jsonprune": true, "referrerpolicy": true,
+}
+
+func isOptionName(o string) bool {
+	o = strings.TrimPrefix(strings.TrimSpace(o), "~")
+	if i := strings.IndexByte(o, '='); i >= 0 {
+		o = o[:i]
+	}
+	_, isType := typeNames[o]
+	return isType || optionNames[o]
+}
+
+// optionsStart finds the "$" that starts a rule's options: the last one followed by a known
+// option, so a "$" inside a regex ("/ads$/" or "ipaddress=/^1\.2$/") isn't taken for it.
+func optionsStart(line string) int {
+	for i := len(line) - 1; i >= 0; i-- {
+		if line[i] != '$' || i > 0 && line[i-1] == '\\' {
+			continue
+		}
+		rest := line[i+1:]
+		first := rest
+		if j := strings.IndexByte(rest, ','); j >= 0 {
+			first = rest[:j]
+		}
+		if isOptionName(first) {
+			return i
+		}
+	}
+	return -1
+}
+
+// splitOptions splits "a,b=x,c" at commas, but not at "\," or at a comma inside a value
+// ("replace=/a{1,3}/b/", "to=…"): a piece that isn't a known option joins the one before.
+func splitOptions(s string) []string {
+	var out []string
+	start := 0
+	for i := 0; i <= len(s); i++ {
+		if i < len(s) && (s[i] != ',' || i > 0 && s[i-1] == '\\') {
+			continue
+		}
+		piece := s[start:i]
+		if len(out) > 0 && !isOptionName(piece) {
+			out[len(out)-1] += "," + piece
+		} else {
+			out = append(out, piece)
+		}
+		start = i + 1
+	}
+	for k := range out {
+		out[k] = strings.ReplaceAll(out[k], "\\,", ",")
+	}
+	return out
+}
+
 func (pf *PageFilter) addNetwork(line string) {
 	exception := strings.HasPrefix(line, "@@")
 	if exception {
 		line = line[2:]
 	}
 	pattern, options := line, ""
-	if i := strings.LastIndex(line, "$"); i >= 0 && !(strings.HasPrefix(line, "/") && strings.HasSuffix(line, "/")) {
+	if i := optionsStart(line); i >= 0 {
 		pattern, options = line[:i], line[i+1:]
 	}
 	isRe := len(pattern) > 2 && pattern[0] == '/' && strings.HasSuffix(pattern, "/")
 	r := &netRule{}
 	var site string
 	popup := false
+	redirKind, redirVal := "", ""
 	if options != "" {
-		for _, o := range strings.Split(options, ",") {
+		for _, o := range splitOptions(options) {
 			o = strings.TrimSpace(o)
 			neg := strings.HasPrefix(o, "~")
 			name := strings.TrimPrefix(o, "~")
@@ -462,7 +546,7 @@ func (pf *PageFilter) addNetwork(line string) {
 				} else {
 					r.thirdParty = -1
 				}
-			case "domain", "from":
+			case "domain", "from", "top":
 				for _, d := range strings.Split(val, "|") {
 					d = strings.ToLower(strings.TrimSpace(d))
 					if strings.HasPrefix(d, "~") {
@@ -485,7 +569,72 @@ func (pf *PageFilter) addNetwork(line string) {
 						r.denyAllow = append(r.denyAllow, d)
 					}
 				}
-			case "redirect", "redirect-rule", "rewrite", "empty", "mp4", "inline-script", "inline-font":
+			case "to":
+				for _, d := range strings.Split(strings.ToLower(val), "|") {
+					if d = strings.TrimSpace(d); strings.HasPrefix(d, "~") {
+						r.notTo = append(r.notTo, d[1:])
+					} else if d != "" {
+						r.to = append(r.to, d)
+					}
+				}
+			case "method":
+				for _, m := range strings.Split(strings.ToUpper(val), "|") {
+					if m = strings.TrimSpace(m); m != "" {
+						r.methods = append(r.methods, m)
+					}
+				}
+			case "strict1p":
+				r.strict = 1
+			case "strict3p":
+				r.strict = -1
+			case "ipaddress":
+				r.ip = strings.ToLower(val)
+			case "requestheader":
+				name, value, _ := strings.Cut(val, ":")
+				r.hdrNot = strings.HasPrefix(name, "~")
+				r.hdrName = strings.TrimPrefix(strings.TrimSpace(name), "~")
+				if r.hdrName == "" {
+					pf.skip("network: requestheader without a name")
+					return
+				}
+				if value != "" {
+					expr := value
+					if len(value) > 1 && strings.HasPrefix(value, "/") && strings.HasSuffix(value, "/") {
+						expr = value[1 : len(value)-1]
+					} else {
+						expr = "^" + strings.ReplaceAll(regexp.QuoteMeta(value), `\*`, ".*") + "$"
+					}
+					re, err := compileRegex("(?i)" + expr)
+					if err != nil {
+						pf.skip("network: requestheader value this engine can't read")
+						return
+					}
+					r.hdrValue = re
+				}
+			case "reason":
+				// a message for uBlock's "blocked page": nothing to do
+			case "cname":
+				// Aspida doesn't look behind CNAMEs, so there is nothing to allow.
+				pf.skip("network: cname (not needed)")
+				return
+			case "removeparam", "queryprune", "urlskip", "csp", "permissions", "replace", "uritransform", "header":
+				if r.mod != nil {
+					pf.skip("network: two changes in one rule")
+					return
+				}
+				kind := name
+				if kind == "queryprune" {
+					kind = "removeparam"
+				}
+				r.mod = &modifier{kind: kind, value: val}
+			case "redirect", "redirect-rule", "rewrite":
+				// A stand-in file instead of the blocked one (see the end of this function).
+				redirKind, redirVal = name, val
+			case "empty":
+				redirKind, redirVal = "redirect", "empty"
+			case "mp4":
+				redirKind, redirVal = "redirect", "noopmp4-1s"
+			case "inline-script", "inline-font":
 				// Blocked either way.
 			case "elemhide", "ehide", "generichide", "ghide", "specifichide", "shide", "content", "jsinject", "extension", "urlblock", "genericblock", "stealth", "network":
 				if !exception {
@@ -495,12 +644,43 @@ func (pf *PageFilter) addNetwork(line string) {
 				site = name
 			case "document", "doc":
 				r.types |= tDocument
+			case "badfilter":
+				// Read up front by badfilters(): it cancels the rule it names.
+				pf.skip("network: $badfilter (cancels another rule)")
+				return
 			default:
-				// removeparam, csp, replace, cookie, header, badfilter, denyallow, … : these change
+				// cookie, … : these change
 				// requests rather than block them. Skipping is safer than blocking wrongly.
 				pf.skip("network: option " + name)
 				return
 			}
+		}
+	}
+	if redirKind != "" {
+		v, prio := standInName(redirVal)
+		switch {
+		case exception:
+			// "@@…$redirect-rule" only turns the stand-in off: the request stays blocked.
+			r.mod = &modifier{kind: "redirect", value: v}
+		case redirKind == "redirect-rule":
+			// Only says what to answer when a request is blocked: never blocks on its own.
+			if v == "" {
+				pf.skip("network: redirect-rule without a stand-in")
+				return
+			}
+			r.mod = &modifier{kind: "redirect", value: v, prio: prio}
+		default:
+			// "$redirect=x": blocked (this rule) and answered with x (a rule of its own).
+			if v != "" {
+				pf.addNetwork(pattern + "$" + withRedirectRule(options))
+			}
+		}
+	}
+	// Servers with exceptions or stand-ins: when a list blocks the whole server by name, browsers
+	// still reach it through Aspida, so these rules can work (see HandlesServer).
+	if (exception && site == "" || r.mod != nil && r.mod.kind == "redirect") && !isRe {
+		if d := hostOfPattern(strings.ToLower(pattern)); d != "" {
+			pf.special[d] = true
 		}
 	}
 	if popup {
@@ -516,12 +696,35 @@ func (pf *PageFilter) addNetwork(line string) {
 			pf.addPopupJS(pattern, isRe, r)
 		}
 	}
+	tf := pf
+	if r.mod != nil {
+		if pf.mods == nil {
+			pf.mods = NewPageFilter()
+		}
+		tf = pf.mods
+		if !exception && r.mod.kind == "urlskip" && r.types == 0 {
+			r.types = tDocument
+		}
+	}
+	// The sites a rule is for (or not for): needed by every kind of rule, patterns included.
+	if len(r.domains) > 0 {
+		r.domSet = map[string]bool{}
+		for _, d := range r.domains {
+			r.domSet[d] = true
+		}
+	}
+	if len(r.notDomains) > 0 {
+		r.notSet = map[string]bool{}
+		for _, d := range r.notDomains {
+			r.notSet[d] = true
+		}
+	}
 	if isRe {
 		expr := pattern[1 : len(pattern)-1]
 		if !r.matchCase {
 			expr = "(?i)" + expr
 		}
-		re, err := regexp.Compile(expr)
+		re, err := compileRegex(expr)
 		if err != nil {
 			pf.skip("network: regular expression this engine can't read")
 			return
@@ -530,9 +733,9 @@ func (pf *PageFilter) addNetwork(line string) {
 		r.parts = []string{"x"}
 		pf.Rules++
 		if exception {
-			pf.allowG = append(pf.allowG, r)
+			tf.allowG = append(tf.allowG, r)
 		} else {
-			pf.generic = append(pf.generic, r)
+			tf.generic = append(tf.generic, r)
 		}
 		return
 	}
@@ -584,7 +787,8 @@ func (pf *PageFilter) addNetwork(line string) {
 		pattern = strings.ToLower(pattern)
 	}
 	pattern = strings.Trim(pattern, "*")
-	if !exception && !r.startAnchor && !r.endAnchor && r.types != 0 && r.types&tDocument == 0 && r.thirdParty == 0 &&
+	if r.mod == nil && len(r.to)+len(r.notTo)+len(r.methods)+len(r.denyAllow) == 0 && r.strict == 0 && r.ip == "" && r.hdrName == "" &&
+		!exception && !r.startAnchor && !r.endAnchor && r.types != 0 && r.types&tDocument == 0 && r.thirdParty == 0 &&
 		len(r.domains) == 0 && len(r.notDomains) == 0 && !r.important && !r.matchCase {
 		if d := strings.TrimSuffix(pattern, "^"); validDomain(d) && !strings.ContainsAny(d, "*^/") {
 			pf.hostTypes[d] |= uint16(r.types)
@@ -594,46 +798,73 @@ func (pf *PageFilter) addNetwork(line string) {
 	}
 	// "||server.com^" with nothing else is already blocked by name (DNS and server name), so
 	// the browser never reaches it: no need to keep it here too (the big lists are mostly these).
-	if !exception && r.hostAnchor && options == "" && !strings.ContainsAny(strings.TrimSuffix(pattern, "^"), "/^*|?=") {
+	if r.mod == nil && !exception && r.hostAnchor && options == "" && !strings.ContainsAny(strings.TrimSuffix(pattern, "^"), "/^*|?=") {
 		pf.skip("network: whole server (done by DNS and server name instead)")
 		return
 	}
-	if pattern == "" && len(r.domains) == 0 {
+	if (pattern == "" || pattern == "*") && len(r.domains) == 0 && len(r.to) == 0 && r.mod == nil && r.ip == "" && r.types != tPing {
 		pf.skip("network: would match everything")
 		return // would match everything
 	}
-	if len(pattern) < 3 && !r.hostAnchor && len(r.domains) == 0 {
+	if len(pattern) < 3 && !r.hostAnchor && len(r.domains) == 0 && len(r.to) == 0 && r.mod == nil && r.ip == "" && r.types != tPing {
 		pf.skip("network: too short")
 		return
 	}
 	r.parts = strings.Split(pattern, "*")
-	if len(r.domains) > 0 {
-		r.domSet = map[string]bool{}
-		for _, d := range r.domains {
-			r.domSet[d] = true
-		}
-	}
-	if len(r.notDomains) > 0 {
-		r.notSet = map[string]bool{}
-		for _, d := range r.notDomains {
-			r.notSet[d] = true
-		}
-	}
 	tok := bestToken(pattern, r.hostAnchor || r.startAnchor)
 	pf.Rules++
 	if exception {
 		if tok == "" {
-			pf.allowG = append(pf.allowG, r)
+			tf.allowG = append(tf.allowG, r)
 		} else {
-			pf.allowTk[tok] = append(pf.allowTk[tok], r)
+			tf.allowTk[tok] = append(tf.allowTk[tok], r)
 		}
 		return
 	}
 	if tok == "" {
-		pf.generic = append(pf.generic, r)
+		tf.generic = append(tf.generic, r)
 	} else {
-		pf.byToken[tok] = append(pf.byToken[tok], r)
+		tf.byToken[tok] = append(tf.byToken[tok], r)
 	}
+}
+
+// HandlesServer tells whether a server name has exceptions or stand-ins in the page rules (it,
+// or a parent name). A browser filtered by Aspida then reaches such a server even when a list
+// blocks it by name, and the page rules decide per request, as uBlock does.
+func (pf *PageFilter) HandlesServer(name string) bool {
+	if pf == nil || len(pf.special) == 0 {
+		return false
+	}
+	for d := strings.TrimSuffix(strings.ToLower(name), "."); d != ""; {
+		if pf.special[d] {
+			return true
+		}
+		i := strings.IndexByte(d, '.')
+		if i < 0 {
+			break
+		}
+		d = d[i+1:]
+	}
+	return false
+}
+
+// withRedirectRule turns "$script,redirect=x,domain=y" into "$script,redirect-rule=x,domain=y".
+func withRedirectRule(options string) string {
+	parts := splitOptions(options)
+	for i, o := range parts {
+		name, val, _ := strings.Cut(strings.TrimSpace(o), "=")
+		switch name {
+		case "redirect", "rewrite":
+			parts[i] = "redirect-rule=" + val
+		case "empty":
+			parts[i] = "redirect-rule=empty"
+		case "mp4":
+			parts[i] = "redirect-rule=noopmp4-1s"
+		default:
+			parts[i] = strings.ReplaceAll(o, ",", "\\,")
+		}
+	}
+	return strings.Join(parts, ",")
 }
 
 // siteOfPattern gives the site of a whole-site pattern ("||site^", "||site", "||site/", "||site^|")
@@ -823,11 +1054,23 @@ func publicSuffix(h string) string {
 // typeOK checks the cheap conditions: request type and first/third party.
 func (r *netRule) typeOK(q *Request) bool {
 	if r.types == 0 {
-		if q.Type == tDocument || q.Type == tPopup {
+		// Blocking rules without a type are for a page's files, not the page itself; rules that
+		// change something (removeparam, csp, …) are for everything.
+		if q.Type == tPopup || q.Type == tDocument && r.mod == nil {
 			return false
 		}
 	} else if r.types&q.Type == 0 {
 		return false
+	}
+	if r.hdrName != "" {
+		v := ""
+		if q.Header != nil {
+			v = q.Header(r.hdrName)
+		}
+		has := v != "" && (r.hdrValue == nil || r.hdrValue.MatchString(v))
+		if has == r.hdrNot {
+			return false
+		}
 	}
 	if len(r.denyAllow) > 0 {
 		h := strings.ToLower(q.Host)
@@ -836,6 +1079,48 @@ func (r *netRule) typeOK(q *Request) bool {
 				return false
 			}
 		}
+	}
+	if len(r.to) > 0 || len(r.notTo) > 0 {
+		h := strings.ToLower(q.Host)
+		in := func(list []string) bool {
+			for _, d := range list {
+				if h == d || strings.HasSuffix(h, "."+d) || strings.HasSuffix(d, ".*") && hostMatchesWild(h, d) || !strings.Contains(d, ".") && strings.HasSuffix(h, "."+d) {
+					return true
+				}
+			}
+			return false
+		}
+		if len(r.to) > 0 && !in(r.to) || in(r.notTo) {
+			return false
+		}
+	}
+	if len(r.methods) > 0 {
+		m, any, ok := strings.ToUpper(q.Method), false, false
+		for _, x := range r.methods {
+			if strings.HasPrefix(x, "~") {
+				if m == x[1:] {
+					return false
+				}
+				ok = true
+			} else {
+				any = true
+				if m == x {
+					ok = true
+				}
+			}
+		}
+		if any && !ok || m == "" {
+			return false
+		}
+	}
+	if r.strict != 0 {
+		same := strings.EqualFold(q.Host, q.PageHost)
+		if r.strict == 1 && !same || r.strict == -1 && same {
+			return false
+		}
+	}
+	if r.ip != "" && !ipMatches(r.ip, q.IP) {
+		return false
 	}
 	return !(r.thirdParty == 1 && !q.ThirdParty || r.thirdParty == -1 && q.ThirdParty)
 }
@@ -883,6 +1168,9 @@ func (pf *PageFilter) Blocked(q *Request) bool {
 		he = len(lower)
 	}
 	tokens := urlTokens(lower)
+	if q.ServerBlocked {
+		return pf.notExcepted(q, lower, tokens, hs, he)
+	}
 	if len(pf.hostTypes) > 0 {
 		for d := lower[hs:he]; d != ""; {
 			if t := pf.hostTypes[d]; int(t)&q.Type != 0 {
@@ -990,6 +1278,39 @@ func (pf *PageFilter) CSS(host string, words map[string]bool) string {
 // rules for every site (switched on a moment later, as uBlock does: a page's instant "is an ad
 // blocker on?" check then finds nothing hidden).
 func (pf *PageFilter) CSSParts(host string, words map[string]bool) (string, string) {
+	return pf.cssParts(host, words, true)
+}
+
+// GenericForWords gives the rules for every site that need one of these class or id names:
+// for boxes a page adds after it loaded (see "aspida-generic" in scriptlets.js).
+func (pf *PageFilter) GenericForWords(host string, words []string) string {
+	m := make(map[string]bool, len(words))
+	for _, w := range words {
+		m[w] = true
+	}
+	_, g := pf.cssParts(host, m, false)
+	return g
+}
+
+// GenericAllowed tells whether rules for every site apply on this site at all.
+func (pf *PageFilter) GenericAllowed(host string) bool {
+	if pf == nil {
+		return false
+	}
+	for d := strings.ToLower(host); d != ""; {
+		if pf.noCosmetic[d] || pf.noGeneric[d] {
+			return false
+		}
+		i := strings.IndexByte(d, '.')
+		if i < 0 {
+			break
+		}
+		d = d[i+1:]
+	}
+	return true
+}
+
+func (pf *PageFilter) cssParts(host string, words map[string]bool, always bool) (string, string) {
 	if pf == nil {
 		return "", ""
 	}
@@ -1041,8 +1362,10 @@ func (pf *PageFilter) CSSParts(host string, words map[string]bool) (string, stri
 	}
 	siteCount := len(sels)
 	if !noGeneric {
-		for _, s := range pf.hideAlways {
-			add(s)
+		if always {
+			for _, s := range pf.hideAlways {
+				add(s)
+			}
 		}
 		for w := range words {
 			for _, s := range pf.hideByKey[w] {

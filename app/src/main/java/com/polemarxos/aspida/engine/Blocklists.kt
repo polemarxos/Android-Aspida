@@ -12,17 +12,20 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-/** What a group of lists blocks, as in AdGuard. */
+/** Groups of lists, as uBlock Origin shows them. */
 enum class ListCategory(val label: String, val description: String) {
+    BUILTIN("Built-in", "uBlock Origin's own lists"),
     ADS("Ads", "Ads in apps, games and websites"),
-    TRACKERS("Trackers", "Services that follow what you do"),
-    SOCIAL("Social widgets", "Like and share buttons"),
-    ANNOYANCES("Annoyances", "Cookie pop-ups, pop-up ads and app banners"),
+    PRIVACY("Privacy", "Trackers and analytics"),
+    MULTIPURPOSE("Multipurpose", "Ad and tracker servers"),
+    COOKIES("Cookie notices", "Cookie pop-ups"),
+    ANNOYANCES("Annoyances", "Pop-ups, newsletters, chat boxes and app banners"),
+    REGIONS("Regions, languages", "Ads on sites in other languages"),
 }
 
 /**
- * A block list. [url] is downloaded; lists with [asset] come with the app.
- * [defaultOn]: on for a new installation.
+ * A block list: one switch, one or more files ([urls]). The same file in two lists is
+ * downloaded and loaded once. [defaultOn]: on for a new installation.
  */
 data class BlockList(
     val id: String,
@@ -30,46 +33,46 @@ data class BlockList(
     val description: String,
     val category: ListCategory,
     val defaultOn: Boolean,
-    val url: String? = null,
-    val asset: String? = null,
+    val urls: List<String>,
 )
 
+private const val UA = "https://ublockorigin.github.io/uAssets/"
+private const val AG = "https://filters.adtidy.org/extension/ublock/filters/"
+
 object Blocklists {
+    // The lists uBlock Origin uses, from the same addresses.
     val all = listOf(
-        BlockList("adguard-dns", "AdGuard DNS filter", "Ads and trackers (recommended)",
-            ListCategory.ADS, true, url = "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt"),
-        BlockList("ag-mobile", "AdGuard Mobile Ads", "Ads in mobile apps and games",
-            ListCategory.ADS, true, url = "https://filters.adtidy.org/android/filters/11.txt"),
-        BlockList("easylist", "EasyList", "Popular ad list",
-            ListCategory.ADS, true, url = "https://easylist.to/easylist/easylist.txt"),
-        BlockList("ubo-filters", "uBlock filters", "uBlock Origin's own ad list",
-            ListCategory.ADS, true, url = "https://ublockorigin.github.io/uAssets/filters/filters.txt"),
-        BlockList("greek", "Greek AdBlock Filter", "Ads on Greek and Cypriot sites",
-            ListCategory.ADS, java.util.Locale.getDefault().language == "el",
-            url = "https://www.void.gr/kargig/void-gr-filters.txt"),
+        BlockList("ubo", "uBlock filters", "Ads, privacy, bad sites, quick fixes and fixes for broken pages",
+            ListCategory.BUILTIN, true, listOf(UA + "filters/filters.txt", UA + "filters/badware.txt",
+                UA + "filters/privacy.txt", UA + "filters/quick-fixes.txt", UA + "filters/unbreak.txt")),
+
+        BlockList("easylist", "EasyList", "The main ad list",
+            ListCategory.ADS, true, listOf(UA + "thirdparties/easylist.txt")),
+        BlockList("ag-mobile", "AdGuard – Mobile Ads", "Ads in mobile sites and apps",
+            ListCategory.ADS, true, listOf(AG + "11.txt")),
 
         BlockList("easyprivacy", "EasyPrivacy", "Trackers and analytics",
-            ListCategory.TRACKERS, true, url = "https://easylist.to/easylist/easyprivacy.txt"),
-        BlockList("ag-tracking", "AdGuard Tracking Protection", "More trackers (big list)",
-            ListCategory.TRACKERS, true, url = "https://filters.adtidy.org/android/filters/3.txt"),
+            ListCategory.PRIVACY, true, listOf(UA + "thirdparties/easyprivacy.txt")),
 
-        BlockList("social-widgets", "Share buttons", "Share buttons and embedded posts. Also stops \"Log in with Facebook\" on websites.",
-            ListCategory.SOCIAL, false, asset = "social-widgets.txt"),
-        BlockList("ag-social", "AdGuard Social Media", "Social media buttons",
-            ListCategory.SOCIAL, false, url = "https://filters.adtidy.org/android/filters/4.txt"),
-        BlockList("fanboy-social", "EasyList Fanboy's Social", "Social media buttons",
-            ListCategory.SOCIAL, false, url = "https://easylist.to/easylist/fanboy-social.txt"),
+        BlockList("plowe", "Peter Lowe's list", "Ad and tracking servers",
+            ListCategory.MULTIPURPOSE, true,
+            listOf("https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=1&mimetype=plaintext")),
 
-        BlockList("ag-cookies", "AdGuard Cookie Notices", "Cookie pop-ups",
-            ListCategory.ANNOYANCES, true, url = "https://filters.adtidy.org/android/filters/18.txt"),
-        BlockList("fanboy-cookie", "EasyList Cookie List", "Cookie pop-ups",
-            ListCategory.ANNOYANCES, true, url = "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt"),
-        BlockList("ag-popups", "AdGuard Popups", "Pop-up ads",
-            ListCategory.ANNOYANCES, false, url = "https://filters.adtidy.org/android/filters/19.txt"),
-        BlockList("ag-appbanners", "AdGuard Mobile App Banners", "\"Get our app\" banners",
-            ListCategory.ANNOYANCES, false, url = "https://filters.adtidy.org/android/filters/20.txt"),
-        BlockList("fanboy-annoy", "EasyList Fanboy's Annoyance", "Pop-ups, newsletters and chat boxes",
-            ListCategory.ANNOYANCES, false, url = "https://secure.fanboy.co.nz/fanboy-annoyance.txt"),
+        BlockList("cookies-easylist", "EasyList/uBO – Cookie Notices", "Cookie pop-ups",
+            ListCategory.COOKIES, true, listOf(UA + "thirdparties/easylist-cookies.txt", UA + "filters/annoyances-cookies.txt")),
+        BlockList("cookies-adguard", "AdGuard/uBO – Cookie Notices", "Cookie pop-ups",
+            ListCategory.COOKIES, true, listOf(AG + "18.txt", UA + "filters/annoyances-cookies.txt")),
+
+        BlockList("annoy-easylist", "EasyList – Annoyances", "Chat boxes, newsletters, notifications, AI widgets and more",
+            ListCategory.ANNOYANCES, true, listOf(UA + "thirdparties/easylist-annoyances.txt", UA + "thirdparties/easylist-chat.txt",
+                UA + "thirdparties/easylist-ai.txt", UA + "thirdparties/easylist-newsletters.txt", UA + "thirdparties/easylist-notifications.txt")),
+        BlockList("annoy-adguard", "AdGuard – Annoyances", "Pop-up overlays, app banners, widgets and more",
+            ListCategory.ANNOYANCES, true, listOf(AG + "19.txt", AG + "20.txt", AG + "21.txt", AG + "22.txt")),
+        BlockList("annoy-ubo", "uBlock filters – Annoyances", "Annoyances uBlock Origin blocks",
+            ListCategory.ANNOYANCES, true, listOf(UA + "filters/annoyances.txt")),
+
+        BlockList("greek", "Greek AdBlock Filter", "Ads on Greek and Cypriot sites",
+            ListCategory.REGIONS, true, listOf("https://www.void.gr/kargig/void-gr-filters.txt")),
     )
 
     private val _total = MutableStateFlow(0)
@@ -89,7 +92,12 @@ object Blocklists {
     }
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "lists").apply { mkdirs() }
-    fun file(ctx: Context, id: String) = File(dir(ctx), "$id.txt")
+    /** The downloaded copy of one address (named after it, so lists can share it). */
+    fun fileOf(ctx: Context, url: String) = File(dir(ctx), "u" + sha(url) + ".txt")
+    fun files(ctx: Context, l: BlockList) = l.urls.map { fileOf(ctx, it) }
+    fun downloaded(ctx: Context, l: BlockList) = files(ctx, l).all { it.exists() }
+    private fun sha(s: String) = java.security.MessageDigest.getInstance("SHA-1").digest(s.toByteArray())
+        .take(8).joinToString("") { "%02x".format(it) }
 
     fun enabled(list: BlockList) = Store.listEnabled(list.id, list.defaultOn)
     fun inCategory(c: ListCategory) = all.filter { it.category == c }
@@ -110,73 +118,106 @@ object Blocklists {
         return target
     }
 
-    /** Removes lists of older versions (StevenBlack, HaGeZi, OISD) and leftovers. */
+    /** Removes lists of older versions and leftovers. */
     private fun cleanUp(ctx: Context) {
-        val keep = all.map { "${it.id}.txt" }.toSet() + "builtin.txt"
-        dir(ctx).listFiles()?.forEach { if (it.name !in keep) it.delete() }
+        val keep = all.flatMap { files(ctx, it) }.map { it.name }.toSet() + "builtin.txt"
+        dir(ctx).listFiles()?.forEach { if (it.name !in keep && !it.name.endsWith(".part")) it.delete() }
     }
 
-    /** Loads the enabled lists and the user's own entries into the engine. */
+    /** Loads the enabled lists, Aspida's own rules and the user's own entries into the engine. */
     suspend fun apply(ctx: Context) = withContext(Dispatchers.IO) {
         if (!Native.available()) return@withContext
         cleanUp(ctx)
-        val files = JSONArray()
+        val paths = LinkedHashSet<String>()
+        // Aspida's own rules: always (small; fixes the lists can't, like ad servers that change name).
+        paths += copyAsset(ctx, "builtin-blocklist.txt", File(dir(ctx), "builtin.txt")).absolutePath
         for (l in all) {
             if (!enabled(l)) continue
-            val f = if (l.asset != null) copyAsset(ctx, l.asset, file(ctx, l.id)) else file(ctx, l.id)
-            if (f.exists()) files.put(f.absolutePath)
-        }
-        // Until the first lists are downloaded, a small list that comes with the app blocks the worst.
-        if (all.none { enabled(it) && it.url != null && file(ctx, it.id).exists() }) {
-            files.put(copyAsset(ctx, "builtin-blocklist.txt", File(dir(ctx), "builtin.txt")).absolutePath)
+            for (f in files(ctx, l)) if (f.exists()) paths += f.absolutePath
         }
         val js = JSONObject()
-            .put("files", files)
+            .put("files", JSONArray(paths.toList()))
             .put("block", JSONArray(Store.blockedDomains))
             .put("allow", JSONArray(Store.allowedDomains))
             // The rules for inside pages only when page filtering can work (they take memory).
             .put("pages", Store.httpsFilter && HttpsFilter.certInstalled(ctx))
         _total.value = Native.loadBlocklist(js.toString()).coerceAtLeast(0)
-        // Counts for the lists that come with the app.
-        for (l in all) if (l.asset != null && Store.listInfo(l.id).second == 0 && file(ctx, l.id).exists()) {
-            Store.setListInfo(l.id, file(ctx, l.id).lastModified(), Native.countList(file(ctx, l.id).absolutePath).coerceAtLeast(0))
-        }
     }
 
-    /** Downloads one list. Returns an error message or null. */
+    /** Downloads one list (all its files). Returns an error message or null. */
     suspend fun download(ctx: Context, list: BlockList): String? = withContext(Dispatchers.IO) {
-        val url = list.url ?: return@withContext null
-        try {
-            val have = file(ctx, list.id).exists()
+        for (url in list.urls) downloadFile(ctx, list.name, url)?.let { return@withContext it }
+        // How many servers Aspida can block with it (rules for parts of pages don't count).
+        val count = if (Native.available()) files(ctx, list).sumOf { Native.countList(it.absolutePath).coerceAtLeast(0) } else 0
+        Store.setListInfo(list.id, System.currentTimeMillis(), count)
+        null
+    }
+
+    private fun downloadFile(ctx: Context, name: String, url: String): String? {
+        val target = fileOf(ctx, url)
+        val key = target.nameWithoutExtension
+        return try {
+            val have = target.exists()
             val req = Request.Builder().url(url).header("User-Agent", "Aspida-Android").apply {
                 // Ask only for a newer copy: an unchanged list is neither downloaded nor written again.
                 if (have) {
-                    Store.listTag(list.id).first.takeIf { it.isNotEmpty() }?.let { header("If-None-Match", it) }
-                    Store.listTag(list.id).second.takeIf { it.isNotEmpty() }?.let { header("If-Modified-Since", it) }
+                    Store.listTag(key).first.takeIf { it.isNotEmpty() }?.let { header("If-None-Match", it) }
+                    Store.listTag(key).second.takeIf { it.isNotEmpty() }?.let { header("If-Modified-Since", it) }
                 }
             }.build()
             http.newCall(req).execute().use { resp ->
-                if (resp.code == 304 && have) {
-                    Store.setListInfo(list.id, System.currentTimeMillis(), Store.listInfo(list.id).second)
-                    return@withContext null
-                }
-                if (!resp.isSuccessful) return@withContext "${list.name}: server answered ${resp.code}"
-                val part = File(dir(ctx), "${list.id}.part")
+                if (resp.code == 304 && have) return null
+                if (!resp.isSuccessful) return "$name: server answered ${resp.code}"
+                val part = File(dir(ctx), "$key.part")
                 resp.body!!.byteStream().use { input -> part.outputStream().use { input.copyTo(it) } }
-                // How many servers Aspida can block with it (rules for parts of pages don't count).
-                val count = if (Native.available()) Native.countList(part.absolutePath) else -1
-                if (count == 0 || part.length() < 100) {
+                if (part.length() < 100 || !looksLikeList(part)) {
                     part.delete()
-                    return@withContext "${list.name}: the download is not a block list"
+                    return "$name: the download is not a block list"
                 }
-                part.renameTo(file(ctx, list.id))
-                Store.setListInfo(list.id, System.currentTimeMillis(), count.coerceAtLeast(0))
-                Store.setListTag(list.id, resp.header("ETag") ?: "", resp.header("Last-Modified") ?: "")
+                includeParts(url, part)?.let { part.delete(); return "$name: $it" }
+                part.renameTo(target)
+                Store.setListTag(key, resp.header("ETag") ?: "", resp.header("Last-Modified") ?: "")
             }
             null
         } catch (e: Exception) {
-            "${list.name}: ${e.message ?: e.javaClass.simpleName}"
+            "$name: ${e.message ?: e.javaClass.simpleName}"
         }
+    }
+
+    /**
+     * uBlock lists pull in more files ("!#include filters-2024.txt", next to the list). They are
+     * downloaded and put in place of that line, as uBlock does. Returns an error or null.
+     */
+    private fun includeParts(url: String, file: File, depth: Int = 0): String? {
+        val lines = file.readLines()
+        if (lines.none { it.startsWith("!#include ") }) return null
+        val base = url.substringBefore('?').substringBeforeLast('/') + "/"
+        val tmp = File(file.path + ".inc")
+        tmp.bufferedWriter().use { out ->
+            for (line in lines) {
+                val name = line.removePrefix("!#include ").trim()
+                if (!line.startsWith("!#include ") || name.contains("..") || name.contains("://")) {
+                    out.write(line); out.newLine(); continue
+                }
+                val sub = File(file.path + ".sub")
+                http.newCall(Request.Builder().url(base + name).header("User-Agent", "Aspida-Android").build()).execute().use { resp ->
+                    if (!resp.isSuccessful) return "$name: server answered ${resp.code}"
+                    resp.body!!.byteStream().use { input -> sub.outputStream().use { input.copyTo(it) } }
+                }
+                if (depth < 2) includeParts(base + name, sub, depth + 1)?.let { return it }
+                sub.bufferedReader().use { it.copyTo(out) }
+                out.newLine()
+                sub.delete()
+            }
+        }
+        tmp.renameTo(file)
+        return null
+    }
+
+    /** A filter list or hosts file (not an error page). */
+    private fun looksLikeList(f: File): Boolean {
+        val head = f.bufferedReader().use { r -> CharArray(4096).let { it.concatToString(0, r.read(it).coerceAtLeast(0)) } }
+        return !head.trimStart().startsWith("<") || head.contains("[Adblock", ignoreCase = true)
     }
 
     /** Downloads the enabled lists ([onlyMissing]: only those never downloaded) and applies them. */
@@ -185,8 +226,8 @@ object Blocklists {
         try {
             val errors = mutableListOf<String>()
             for (l in all) {
-                if (!enabled(l) || l.url == null) continue
-                if (onlyMissing && file(ctx, l.id).exists()) continue
+                if (!enabled(l)) continue
+                if (onlyMissing && downloaded(ctx, l)) continue
                 download(ctx, l)?.let { errors += it }
             }
             apply(ctx)
@@ -200,8 +241,8 @@ object Blocklists {
     suspend fun refreshIfOld(ctx: Context) {
         val week = 7L * 24 * 3600 * 1000
         val now = System.currentTimeMillis()
-        val downloadable = all.filter { enabled(it) && it.url != null }
-        val missing = downloadable.any { !file(ctx, it.id).exists() }
+        val downloadable = all.filter { enabled(it) }
+        val missing = downloadable.any { !downloaded(ctx, it) }
         val old = downloadable.any { now - Store.listInfo(it.id).first > week }
         if (old && Store.autoUpdateLists) updateAll(ctx) else if (missing) updateAll(ctx, onlyMissing = true)
     }

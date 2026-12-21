@@ -182,3 +182,38 @@ func TestNoIPv6Refused(t *testing.T) {
 		t.Fatalf("not counted: %s", Diagnostics())
 	}
 }
+
+func TestQUICOtherVersion(t *testing.T) {
+	pkt := func(first byte, version uint32) []byte {
+		b := []byte{first, 0, 0, 0, 0, 8, 1, 2, 3, 4, 5, 6, 7, 8, 0}
+		binary.BigEndian.PutUint32(b[1:5], version)
+		return append(b, make([]byte, 1200)...)
+	}
+	for _, c := range []struct {
+		name    string
+		d       []byte
+		foreign bool
+	}{
+		{"probe version", pkt(0xc0, 0x1a2a3a4a), true},
+		{"Google QUIC Q050", pkt(0xc0, 0x51303530), true},
+		{"version negotiation", pkt(0x80, 0), false},
+		{"short header", append([]byte{0x40}, make([]byte, 100)...), false},
+	} {
+		q := &quicHello{}
+		_, done := q.feed(c.d)
+		if !done || q.foreign != c.foreign {
+			t.Errorf("%s: done %v foreign %v", c.name, done, q.foreign)
+		}
+	}
+	// A real (v1) Initial is read as before.
+	q := &quicHello{}
+	for _, d := range clientInitials(t, quicV1, []byte{1, 2, 3, 4, 5, 6, 7, 8}, "ads.example.com") {
+		if name, done := q.feed(d); done {
+			if name != "ads.example.com" || q.foreign {
+				t.Fatalf("v1 Initial: %q foreign %v", name, q.foreign)
+			}
+			return
+		}
+	}
+	t.Fatal("v1 Initial not read")
+}

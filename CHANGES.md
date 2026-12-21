@@ -1,5 +1,49 @@
 # Changes
 
+## 1.6.4
+- **Block lists now match uBlock Origin's**, in the same groups:
+  - **Built-in**: uBlock filters (ads, privacy, bad sites, quick fixes, fixes for broken pages);
+  - **Ads**: EasyList, AdGuard Mobile Ads;
+  - **Privacy**: EasyPrivacy;
+  - **Multipurpose**: Peter Lowe's list;
+  - **Cookie notices**: EasyList/uBO and AdGuard/uBO;
+  - **Annoyances**: EasyList, AdGuard and uBlock annoyances;
+  - **Regions, languages**: Greek AdBlock Filter.
+
+  The old lists (AdGuard DNS filter, AdGuard Tracking, Fanboy and others) are removed, and their downloads deleted. Lists that are made of several files (like uBlock's) are downloaded whole. Aspida's own small list is always on.
+- **Almost every rule in these lists now works**:
+  - rules that **remove tracking parts from links** (`removeparam`);
+  - rules that **skip redirect pages** and go straight to the real link (`urlskip`);
+  - rules that **change a page's security settings or text** (`csp`, `permissions`, `replace`);
+  - rules for **one target site, one request method or one server address** (`to=`, `method=`, `ipaddress=`, `strict1p`).
+- **Hiding rules** that remove an attribute or class, hide everything else on a page, or apply only on some screen sizes now work.
+- **About 45 more page scripts**, the ones these lists use (81 in all):
+  - editing a site's data before it reads it (JSON, video playlists, video-ad lists);
+  - fixing links that go through ad redirects;
+  - stopping auto-refresh;
+  - hiding the signs anti-adblock scripts look for.
+- **Stand-in files, like uBlock**: when the lists block a file that a page waits for, Aspida now answers with a harmless stand-in instead of nothing. Examples: Google's video-ad system (the video then plays without ads), ad slots, analytics, tiny images and silent sound or video. Before, some video players waited forever.
+- **Ad servers that some sites need**: when a list blocks a whole server but makes an exception for a few sites (often a video player's ad system), Aspida's filtered browsers now go through Aspida's page rules for that server, as uBlock does. Everything on it stays blocked except what an exception allows, and Aspida doesn't even connect to the server unless a request to it is allowed. Other apps still have these servers blocked by name, exactly as before.
+- Hiding inside sealed parts of pages (`:shadow()`), rules that check a request's headers, and the last page scripts in your lists now work: **every rule in your lists is used** except the ones skipped on purpose (rules that would block too much, rules cancelled by other rules, and rules Aspida doesn't need).
+- **Faster, lighter browsing**: browsers open several connections to a site at once and drop the extras. Aspida had already connected to the real server for each one and threw that work away. It now keeps those connections for a few seconds and gives them to the browser's next connection to the same site, so pages load a little faster with less data and battery.
+- **Apps can't get around the blocking with their own encrypted DNS** any more:
+  - DNS over HTTPS by name (dns.google, cloudflare-dns.com, …) or straight to a DNS server's address (8.8.8.8, 1.1.1.1, …);
+  - DNS over TLS (port 853);
+  - DNS over QUIC.
+
+  Apps then use the phone's normal DNS, which Aspida filters. Filtered browsers (like Firefox with "Max protection") keep their secure DNS: Aspida answers it itself, with the same blocking. Web pages (ad scripts) that try to use encrypted DNS themselves are stopped. Android's own Private DNS setting is not touched.
+- **Blocked requests now fail, as in uBlock**: a blocked script or style sheet fails to load, and a blocked data request gets a network error, instead of an empty answer. Pages and ad scripts see it as blocked, not as "loaded" (where a page needs something, the lists give it a stand-in). Blocked pages still show Aspida's notice, and blocked images and frames stay empty. (Scripts fail with an error status rather than a broken connection: Firefox kept retrying those, and that stopped videos on a big video site in a test build.)
+- **Ad boxes added after the page loads are hidden too**: Aspida's page script watches for new boxes and applies the lists' hiding rules for every site to them, as uBlock does.
+- **Blocked ad frames are hidden**, as uBlock does: an ad frame whose server is blocked no longer leaves an empty box with the browser's "Unable to connect" page in it.
+- **QUIC that Aspida can't read is sent back to normal HTTPS**: older Google ad and video SDKs (and some tricks) use QUIC versions whose server name Aspida can't check. Those connections are now refused, so the app falls back at once to normal HTTPS, where the server name is checked. Normal QUIC is not affected.
+- Debug log: when a browser drops a connection during the handshake, the log now says why (usually it used another connection that was ready first, which is normal).
+- **Fixed**: some list rules that only say *how* to block (`redirect-rule`) were treated as blocking rules on their own. That could break pages that uBlock leaves alone.
+- **Fixed**: exceptions that only turn a stand-in off (`@@…$redirect-rule`) let Google's ad script through on some sites. Now the ad script stays blocked there, as in uBlock.
+- **Fixed**: rules with `$` or `,` inside a regular expression were read wrongly and skipped.
+- **Fixed (important)**: pattern rules (regular expressions) meant only for some sites were applied on every site (since 1.6.2). About 140 such rules in the lists could block files on sites they were never meant for, for example a video site's cookie-consent script, so in the EU its videos never started.
+- **Fixed**: pages a site keeps on the phone to open faster later (with its "service worker") showed ads, because that copy reached the browser without Aspida's page scripts and hiding rules. Now that copy is filtered too. Private windows were not affected.
+- Your statistics are kept.
+
 ## 1.6.2
 - **Video ads before videos**: some players, when they think an ad blocker is on, ask a different ad server each time (a new name every day), so no list can name it. Aspida now blocks the video-ad request itself (`/v1/vast.php?` to another site's server), whatever server it goes to.
 - **Pop-under ad tabs** from the same rotating servers are blocked too (also when opened through a hidden link), and a blocked page that a site opened by itself closes on its own.

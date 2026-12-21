@@ -102,6 +102,9 @@ type quicHello struct {
 	have  []bool // which bytes of data arrived
 	seen  int
 	ended bool
+	// foreign: the first packet is QUIC of a version Aspida can't read (Google's older QUIC,
+	// a test probe): the server name can't be checked.
+	foreign bool
 }
 
 const quicHelloMax = 16 * 1024
@@ -120,6 +123,9 @@ func (q *quicHello) feed(d []byte) (sni string, done bool) {
 		}
 		version := binary.BigEndian.Uint32(d[1:5])
 		if version != quicV1 && version != quicV2 {
+			if q.seen == 1 && initials == 0 && version != 0 {
+				q.foreign = true
+			}
 			break
 		}
 		n, initial, err := q.packet(d, version)

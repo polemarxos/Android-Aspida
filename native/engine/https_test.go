@@ -56,6 +56,10 @@ func (s *testSite) serve(t *testing.T, l net.Listener) {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'")
 		io.WriteString(w, testPage)
 	})
+	mux.HandleFunc("/frag", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<div class="ad-box">piece</div>`)
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "ok %s", r.URL.Path)
 	})
@@ -149,11 +153,21 @@ func checkFiltering(t *testing.T, c *http.Client, base string) {
 	if !strings.Contains(body, `<script id="aspida-js">`) || !strings.Contains(csp, "script-src-elem 'self' 'sha256-") || strings.Contains(body, "wall()") {
 		t.Fatalf("page script / HTML filtering: csp %q\n%s", csp, body)
 	}
-	if resp, _ = get(t, c, base+"/ads/x.js", "script"); resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("ad script: %d", resp.StatusCode)
+	// A blocked script fails to load (an error status, so the page's other files on the
+	// same connection are not disturbed), as with uBlock.
+	if resp, _ := get(t, c, base+"/ads/x.js", "script"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("ad script: %d (want 403)", resp.StatusCode)
 	}
 	if resp, body = get(t, c, base+"/ok.js", "script"); resp.StatusCode != 200 || body != "ok /ok.js" {
 		t.Fatalf("normal script: %d %q", resp.StatusCode, body)
+	}
+	// A page the site's offline helper (service worker) fetches to show later gets the same
+	// changes; a piece of HTML for a page does not.
+	if _, body := get(t, c, base+"/page", "empty"); !strings.Contains(body, `<script id="aspida-js">`) || !strings.Contains(body, ".ad-box{") {
+		t.Fatalf("offline copy not filtered:\n%s", body)
+	}
+	if _, body := get(t, c, base+"/frag", "empty"); body != `<div class="ad-box">piece</div>` {
+		t.Fatalf("piece of HTML changed: %q", body)
 	}
 	if !strings.Contains(Events(0), `"k":"page","h":"site.test"`) {
 		t.Fatalf("not logged: %s", Events(0))

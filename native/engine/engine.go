@@ -564,15 +564,27 @@ func (e *Engine) outbound(pkt []byte) {
 			}
 			o := opts.Load()
 			act := ActAllowed
-			if o.AdBlock && o.SNI && blocklist.Load().Blocked(sni) {
+			if o.AdBlock && o.SNI && blocklist.Load().Blocked(sni) && !(f.filter && browserHandles(f.uid, sni)) {
 				act = ActSNI
 			} else if o.BlockDoH && isDoHServer(sni) && !(f.filter && answersDoH(f.uid)) {
 				act = ActDoH
+			} else if o.BlockDoH && p.dport == 443 && isIPName(sni) && dohAddr(p.dst) {
+				act = ActDoH // "https://8.8.8.8/dns-query"
 			}
 			if act != ActAllowed {
 				f.blocked = act
 				f.logged = true
 				Log.add(Event{UID: f.uid, Kind: "tcp", Host: sni, Addr: p.dst.String(), Port: int(p.dport), Act: act})
+				e.refuse(&p, f)
+				return
+			}
+		}
+		if done && sni == "" && p.dport == 443 && dohAddr(p.dst) {
+			// Encrypted DNS straight to a DNS server's address, with no name to check.
+			if o := opts.Load(); o.BlockDoH {
+				f.blocked = ActDoH
+				f.logged = true
+				Log.add(Event{UID: f.uid, Kind: "tcp", Host: p.dst.String(), Addr: p.dst.String(), Port: int(p.dport), Act: ActDoH})
 				e.refuse(&p, f)
 				return
 			}
@@ -597,8 +609,18 @@ func (e *Engine) outbound(pkt []byte) {
 			f.quicHeld = append(f.quicHeld, append([]byte(nil), pkt...))
 			return
 		}
+		foreign := f.quic.foreign
 		f.sniDone = true
 		f.quic = nil
+		if o := opts.Load(); foreign && o.AdBlock && o.SNI {
+			// QUIC Aspida can't read: the app is sent back to normal HTTPS, where the
+			// server's name is checked (it falls back at once).
+			diag.quicForeign.Add(1)
+			f.blocked = ActQUIC
+			f.quicHeld = nil
+			e.refuse(&p, f)
+			return
+		}
 		if len(f.quicHeld) > 0 {
 			diag.quicHold.add(time.Since(f.quicStart).Milliseconds())
 		}
@@ -609,9 +631,21 @@ func (e *Engine) outbound(pkt []byte) {
 		}
 		held := f.quicHeld
 		f.quicHeld = nil
+		if o := opts.Load(); sni == "" && o.BlockDoH && dohAddr(p.dst) {
+			f.blocked = ActDoH
+			Log.add(Event{UID: f.uid, Kind: "udp", Host: p.dst.String(), Addr: p.dst.String(), Port: int(p.dport), Act: ActDoH})
+			e.refuse(&p, f)
+			return
+		}
 		if sni != "" {
 			e.rememberName(p.dst, sni)
 			o := opts.Load()
+			if o.BlockDoH && (isDoHServer(sni) || isIPName(sni) && dohAddr(p.dst)) {
+				f.blocked = ActDoH
+				Log.add(Event{UID: f.uid, Kind: "udp", Host: sni, Addr: p.dst.String(), Port: int(p.dport), Act: ActDoH})
+				e.refuse(&p, f)
+				return
+			}
 			if o.AdBlock && o.SNI && blocklist.Load().Blocked(sni) {
 				f.blocked = ActSNI
 				diag.quicBlocked.Add(1)
@@ -676,7 +710,8 @@ func (e *Engine) newFlow(p *packet, key flowKey) *flow {
 		// Filtered browsers use HTTPS over TCP, which Aspida can filter.
 		act = ActQUIC
 		f.blocked = ActQUIC
-	case o.BlockDoH && p.dport == 853 && (p.proto == protoTCP || p.proto == protoUDP):
+	case o.BlockDoH && p.dport == 853 && (p.proto == protoTCP || p.proto == protoUDP) && f.uid%100000 >= 10000:
+		// (Android's own Private DNS, a system app, keeps working.)
 		// DNS over TLS / QUIC to some other server: refused, so the app uses the normal DNS.
 		act = ActDoH
 		f.blocked = ActDoH
@@ -687,6 +722,11 @@ func (e *Engine) newFlow(p *packet, key flowKey) *flow {
 	case p.proto == protoTCP && p.dport == httpPort && p.tcpFlags&tcpSYN != 0 && filtersHTTP(f.uid):
 		f.filter = true
 		diag.step("http_handed_over")
+	case p.proto == protoTCP && p.dport != filterPort && p.tcpFlags&tcpSYN != 0 && browserHandles(f.uid, e.nameOf(p.dst)) && blockedByName(e.nameOf(p.dst)):
+		// A server a list blocks by name that a filtered browser may reach only through the
+		// HTTPS filter (see browserHandles): anything else to it stays blocked.
+		act = ActAd
+		f.blocked = ActAd
 	}
 	e.flowsMu.Lock()
 	e.flows[key] = f
@@ -730,7 +770,7 @@ func (e *Engine) dnsQuery(p *packet, pkt []byte) {
 		act = ActFirewall
 	} else if o.BlockDoH && isDoHServer(q.name) && !answersDoH(uid) {
 		act = ActDoH
-	} else if o.AdBlock && blocklist.Load().Blocked(q.name) {
+	} else if o.AdBlock && blocklist.Load().Blocked(q.name) && !browserHandles(uid, q.name) {
 		act = ActAd
 	}
 	Log.add(Event{UID: uid, Kind: "dns", Host: q.name, Act: act, QType: int(q.qtype)})

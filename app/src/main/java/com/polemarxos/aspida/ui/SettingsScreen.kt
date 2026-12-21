@@ -112,7 +112,7 @@ fun SettingsScreen(onBack: () -> Unit) {
 
         SectionCard("Block lists") {
             val busy by Blocklists.busy.collectAsState()
-            val last = Blocklists.all.filter { Blocklists.enabled(it) && it.url != null }
+            val last = Blocklists.all.filter { Blocklists.enabled(it) }
                 .maxOfOrNull { Store.listInfo(it.id).first } ?: 0L
             Text(
                 if (last > 0) "Last updated ${timeAgo(last)}" else "Not downloaded yet",

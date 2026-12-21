@@ -6,10 +6,10 @@ plugins {
 
 // The app version. Bump it (and add a section to CHANGES.md) for every release:
 // a push to main with a version that has no GitHub release yet publishes one.
-val appVersion = "1.6.2"
+val appVersion = "1.6.4"
 
 // Goes up by exactly 1 with every release.
-val appVersionCode = 10037
+val appVersionCode = 10038
 
 // The network engine (native/, Go) is built with the NDK into this folder.
 val nativeOut = layout.buildDirectory.dir("jniLibs")
@@ -86,7 +86,7 @@ kotlin {
 // Builds libaspida.so for every ABI with Go and the NDK (see native/build.sh).
 val buildNative by tasks.registering(Exec::class) {
     val dir = rootProject.file("native")
-    inputs.files(fileTree(dir) { include("**/*.go", "**/*.js", "*.c", "go.mod", "go.sum", "build.sh"); exclude("**/*_test.go") })
+    inputs.files(fileTree(dir) { include("**/*.go", "**/*.js", "engine/redirects/**", "*.c", "go.mod", "go.sum", "build.sh"); exclude("**/*_test.go") })
     outputs.dir(nativeOut)
     workingDir = dir
     val sdk = android.sdkDirectory.absolutePath

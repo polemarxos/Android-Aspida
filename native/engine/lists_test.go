@@ -132,7 +132,7 @@ func TestRealPageRules(t *testing.T) {
 		{"https://static.hotjar.com/c/hotjar-123.js?sv=6", "news.com", tScript, true, true},
 		{"https://browser.sentry-cdn.com/7.0.0/bundle.min.js", "news.com", tScript, true, true},
 		{"https://d2wy8f7a9ursnm.cloudfront.net/v7/bugsnag.min.js", "news.com", tScript, true, false}, // blocked by name (DNS)
-		{"https://adblock-tester.com/banners/ads/banner_ad.gif", "adblock-tester.com", tImage, false, true},
+		{"https://testpage.example/banners/ads/banner_ad.gif", "testpage.example", tImage, false, true},
 		{"https://www.wikipedia.org/static/images/logo.png", "wikipedia.org", tImage, false, false},
 		{"https://cdn.jsdelivr.net/npm/jquery@3/dist/jquery.min.js", "news.com", tScript, true, false},
 		{"https://www.youtube.com/watch?v=abc", "youtube.com", tDocument, false, false},
