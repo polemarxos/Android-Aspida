@@ -27,7 +27,7 @@ func TestRealLists(t *testing.T) {
 		}
 		return b
 	}
-	all := []string{"adguard-dns", "ag-base", "ag-mobile", "easylist", "ag-tracking", "easyprivacy",
+	all := []string{"adguard-dns", "ag-mobile", "easylist", "ag-tracking", "easyprivacy",
 		"ag-social", "fanboy-social", "ag-cookies", "ag-popups", "ag-appbanners", "fanboy-annoy", "fanboy-cookie"}
 	for _, id := range all {
 		b := load(id)
@@ -39,7 +39,7 @@ func TestRealLists(t *testing.T) {
 		lists []string
 		must  []string
 	}{
-		{"Ads", []string{"adguard-dns", "ag-base", "ag-mobile", "easylist"}, []string{
+		{"Ads", []string{"adguard-dns", "ag-mobile", "easylist"}, []string{
 			"doubleclick.net", "googleads.g.doubleclick.net", "pagead2.googlesyndication.com", "tpc.googlesyndication.com",
 			"adservice.google.com", "ib.adnxs.com", "static.criteo.net", "cdn.taboola.com", "widgets.outbrain.com",
 			"aax.amazon-adsystem.com", "ads.yahoo.com", "d.applovin.com", "ms.applovin.com", "auction.unityads.unity3d.com",

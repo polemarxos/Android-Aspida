@@ -15,7 +15,7 @@ func TestRealScriptlets(t *testing.T) {
 		t.Skip()
 	}
 	var files []string
-	for _, n := range []string{"adguard-dns.txt", "ag-mobile.txt", "easylist.txt", "easyprivacy.txt", "ag-tracking.txt", "ag-cookies.txt", "fanboy-cookie.txt", "ag-base.txt"} {
+	for _, n := range []string{"adguard-dns.txt", "ag-mobile.txt", "easylist.txt", "easyprivacy.txt", "ag-tracking.txt", "ag-cookies.txt", "fanboy-cookie.txt"} {
 		files = append(files, filepath.Join(dir, n))
 	}
 	start := time.Now()

@@ -6,7 +6,7 @@ plugins {
 
 // The app version. Bump it (and add a section to CHANGES.md) for every release:
 // a push to main with a version that has no GitHub release yet publishes one.
-val appVersion = "1.5.9"
+val appVersion = "1.6.0"
 
 // Goes up by exactly 1 with every release.
 val appVersionCode = 10035

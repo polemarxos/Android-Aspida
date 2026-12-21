@@ -1,6 +1,8 @@
 # Changes
 
-## 1.5.9
+## 1.6.0
+- **AdGuard Base list removed**: it broke many sites. If it was on, it is turned off and its download deleted.
+
 Ads inside web pages (needs HTTPS filtering):
 - **Page scripts from the lists now run**: about 8,000 rules that click "Reject" on cookie notices (Google too), set consent cookies, stop anti-adblock walls, pop-ups and many video-ad scripts. Aspida has its own version of the 35 most used kinds (about 95% of all such rules); plain JavaScript from lists is never run. Works with sites' security rules (CSP) without weakening them.
 - **HTML cleaning ($$)**: ad and anti-adblock scripts are taken out of pages before the browser gets them.

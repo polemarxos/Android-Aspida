@@ -42,8 +42,6 @@ object Blocklists {
             ListCategory.ADS, true, url = "https://filters.adtidy.org/android/filters/11.txt"),
         BlockList("easylist", "EasyList", "Popular ad list",
             ListCategory.ADS, true, url = "https://easylist.to/easylist/easylist.txt"),
-        BlockList("ag-base", "AdGuard Base", "More ads",
-            ListCategory.ADS, false, url = "https://filters.adtidy.org/android/filters/2.txt"),
 
         BlockList("easyprivacy", "EasyPrivacy", "Trackers and analytics",
             ListCategory.TRACKERS, true, url = "https://easylist.to/easylist/easyprivacy.txt"),
