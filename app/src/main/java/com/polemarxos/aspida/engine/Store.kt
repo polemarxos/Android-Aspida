@@ -148,6 +148,14 @@ object Store {
         set(v) = setBool("blockDoh", v)
 
     /** "Not now" on Home's hint about page filtering. */
+    /** Battery limits were off at least once (Xiaomi turns them on again after a restart). */
+    var batteryAllowedOnce: Boolean
+        get() = bool("batteryAllowedOnce", false)
+        set(v) = setBool("batteryAllowedOnce", v)
+    /** The user opened Xiaomi's Autostart list from the card (Aspida can't read it). */
+    var autostartOpened: Boolean
+        get() = bool("autostartOpened", false)
+        set(v) = setBool("autostartOpened", v)
     var batteryHintHidden: Boolean
         get() = bool("batteryHintHidden", false)
         set(v) = setBool("batteryHintHidden", v)

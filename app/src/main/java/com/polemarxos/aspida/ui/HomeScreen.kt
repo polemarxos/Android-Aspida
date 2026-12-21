@@ -137,15 +137,27 @@ fun HomeScreen(onStart: () -> Unit, onSettings: () -> Unit, onTab: (Tab) -> Unit
                 batteryFree = runCatching { pm.isIgnoringBatteryOptimizations(ctx.packageName) }.getOrDefault(true)
                 // Allowed once is enough: some phones (Xiaomi) reset it after a restart, and
                 // asking every time would only annoy. Settings still offers it.
-                if (batteryFree) Store.batteryHintHidden = true
+                if (batteryFree) Store.batteryAllowedOnce = true
             }
             check()
             val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) check() }
             lifecycle.lifecycle.addObserver(obs)
             onDispose { lifecycle.lifecycle.removeObserver(obs) }
         }
-        if (Store.enabled && !batteryFree && !tick.let { Store.batteryHintHidden }) {
-            BatteryHint(onAllow = { askBatteryExemption(ctx) }, onHide = { Store.batteryHintHidden = true })
+        val batteryDone = batteryFree || tick.let { Store.batteryAllowedOnce }
+        val autostartDone = !isXiaomi() || tick.let { Store.autostartOpened }
+        if (Store.enabled && !(batteryDone && autostartDone) && !tick.let { Store.batteryHintHidden }) {
+            KeepRunningHint(
+                batteryDone = batteryDone,
+                autostart = isXiaomi(),
+                autostartDone = autostartDone,
+                onBattery = { askBatteryExemption(ctx) },
+                onAutostart = {
+                    Store.autostartOpened = true
+                    openXiaomiAutostart(ctx)
+                },
+                onHide = { Store.batteryHintHidden = true },
+            )
         }
 
         val https by HttpsFilter.state.collectAsState()
@@ -356,23 +368,41 @@ fun BlockedRow(e: LogEntry) {
 
 /** Home: page filtering blocks many more ads in browsers, but needs a one-time setup. */
 @Composable
-private fun BatteryHint(onAllow: () -> Unit, onHide: () -> Unit) {
+private fun KeepRunningHint(
+    batteryDone: Boolean,
+    autostart: Boolean,
+    autostartDone: Boolean,
+    onBattery: () -> Unit,
+    onAutostart: () -> Unit,
+    onHide: () -> Unit,
+) {
+    val fg = MaterialTheme.colorScheme.onPrimaryContainer
     Card(
         Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
         shape = RoundedCornerShape(20.dp),
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Keep Aspida running", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Keep Aspida running", fontWeight = FontWeight.SemiBold, color = fg)
             Text(
-                "Battery saving can stop Aspida in the background, and then you're not protected. Allow Aspida to run without battery limits.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer,
+                if (autostart) "Your phone can stop Aspida in the background or after a restart, and then you're not protected. Two steps:"
+                else "Battery saving can stop Aspida in the background, and then you're not protected.",
+                style = MaterialTheme.typography.bodySmall, color = fg,
             )
-            Row {
-                TextButton(onClick = onAllow) { Text("Allow") }
-                TextButton(onClick = onHide) { Text("Not now") }
-            }
+            KeepStep(if (autostart) "1. No battery limits" else "No battery limits", batteryDone, "Allow", onBattery)
+            if (autostart) KeepStep("2. Autostart: find Aspida and turn it on", autostartDone, "Open", onAutostart)
+            TextButton(onClick = onHide) { Text("Not now") }
         }
+    }
+}
+
+@Composable
+private fun KeepStep(text: String, done: Boolean, button: String, onClick: () -> Unit) {
+    val fg = MaterialTheme.colorScheme.onPrimaryContainer
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = fg)
+        if (done) Text("Done ✓", style = MaterialTheme.typography.labelLarge, color = fg)
+        else TextButton(onClick = onClick) { Text(button) }
     }
 }
 

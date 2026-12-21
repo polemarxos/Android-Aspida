@@ -126,6 +126,14 @@ class LayoutCheck {
         com.polemarxos.aspida.engine.Store.enabled = false
     }
 
+    @Test fun homeBatteryXiaomi() {
+        com.polemarxos.aspida.engine.Store.enabled = true
+        org.robolectric.shadows.ShadowBuild.setManufacturer("Xiaomi")
+        shot("home-battery-xiaomi", { HomeScreen({}, {}, {}) })
+        org.robolectric.shadows.ShadowBuild.setManufacturer("unknown")
+        com.polemarxos.aspida.engine.Store.enabled = false
+    }
+
     @Test fun httpsSteps() = shot("https-steps", { Column { com.polemarxos.aspida.ui.HttpsFilterCard(true) } })
 
     @Test fun httpsOn() {

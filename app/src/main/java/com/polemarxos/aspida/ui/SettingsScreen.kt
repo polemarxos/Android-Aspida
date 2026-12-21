@@ -83,7 +83,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             SwitchRow("Start with the phone", "Turns on when the phone starts", tick.let { Store.startOnBoot }) {
                 Store.startOnBoot = it
             }
-            if (Build.MANUFACTURER.equals("Xiaomi", true) || Build.MANUFACTURER.equals("Redmi", true) || Build.MANUFACTURER.equals("POCO", true)) {
+            if (isXiaomi()) {
                 Text(
                     "Xiaomi phones also need \"Autostart\" for this.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -236,8 +236,11 @@ private fun copyDebugLog(ctx: Context, text: String = DebugInfo.collect(ctx)) {
     Toast.makeText(ctx, "Debug log copied", Toast.LENGTH_SHORT).show()
 }
 
+/** Xiaomi, Redmi and POCO phones need Autostart to start apps in the background. */
+internal fun isXiaomi() = listOf("Xiaomi", "Redmi", "POCO").any { Build.MANUFACTURER.equals(it, true) }
+
 /** Xiaomi's Autostart list (HyperOS / MIUI); falls back to the app's settings page. */
-private fun openXiaomiAutostart(ctx: Context) {
+internal fun openXiaomiAutostart(ctx: Context) {
     val tries = listOf(
         Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
         Intent("miui.intent.action.OP_AUTO_START").addCategory(Intent.CATEGORY_DEFAULT),
