@@ -597,13 +597,60 @@
         return { closed: false, close: function () { this.closed = true; }, focus: function () { }, blur: function () { },
           postMessage: function () { }, document: { write: function () { }, close: function () { } }, location: { href: '', replace: function () { }, assign: function () { } } };
       };
+      // Tab-under: the user taps a link, the page opens that link in a new tab and sends this
+      // tab to an ad. Then the link opens here instead, and the trip to the ad is cancelled.
+      var lastTap = null, pending = null, until = 0;
+      ['click', 'touchend', 'mousedown', 'pointerdown'].forEach(function (ev) {
+        D.addEventListener(ev, function (e) {
+          if (!e.isTrusted) return;
+          var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+          lastTap = a ? { href: a.href, t: Date.now() } : null;
+        }, true);
+      });
+      function go() { if (pending) { var x = pending; pending = null; location.href = x; } }
+      function absolute(u) { try { return new URL(String(u), location.href); } catch (e) { return null; } }
       var wo = W.open;
-      W.open = function (u) { if (u && isAd(u)) return fake(); return wo.apply(this, arguments); };
+      W.open = function (u, name) {
+        if (u && isAd(u)) return fake();
+        var x = u && absolute(u);
+        if (x && pending && Date.now() < until && name === '_self' && x.origin !== location.origin) { setTimeout(go, 0); return fake(); }
+        if (x && lastTap && Date.now() - lastTap.t < 1500 && x.href === lastTap.href && x.origin === location.origin &&
+            (!name || name === '_blank')) {
+          pending = x.href; until = Date.now() + 4000;
+          if (W.navigation) setTimeout(go, 1500);
+          else {
+            // No way to cancel the page's own trip: go to the link right after it, and again after
+            // its 1-second variant (the later one wins).
+            var target = x.href, again = function () { pending = null; location.href = target; };
+            setTimeout(again, 5); setTimeout(again, 1050);
+          }
+          return fake();
+        }
+        return wo.apply(this, arguments);
+      };
+      if (W.navigation && W.navigation.addEventListener) {
+        W.navigation.addEventListener('navigate', function (e) {
+          var dest = e.destination && e.destination.url;
+          if (!dest || !e.cancelable || e.userInitiated) return;
+          var d = absolute(dest);
+          if (!d || d.href === pending) return;
+          if (isAd(dest) || pending && Date.now() < until && d.origin !== location.origin) {
+            e.preventDefault();
+            if (pending) setTimeout(go, 0);
+          }
+        });
+      }
       var ac = HTMLAnchorElement.prototype.click;
       HTMLAnchorElement.prototype.click = function () { if (isAd(this.href)) return; return ac.apply(this, arguments); };
       D.addEventListener('click', function (e) {
         var t = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-        if (t && (!e.isTrusted || t.target === '_blank') && isAd(t.href)) { e.preventDefault(); e.stopImmediatePropagation(); }
+        if (t && (!e.isTrusted || t.target === '_blank') && isAd(t.href)) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+        // Tab-under, second kind: a script "Ctrl-clicks" a copy of the tapped link (new tab).
+        if (t && !e.isTrusted && (e.ctrlKey || e.metaKey) && lastTap && Date.now() - lastTap.t < 1500 && t.href === lastTap.href) {
+          e.preventDefault(); e.stopImmediatePropagation();
+          pending = t.href; until = Date.now() + 4000;
+          setTimeout(go, 1500);
+        }
       }, true);
     },
     'aspida-generic': function () {
