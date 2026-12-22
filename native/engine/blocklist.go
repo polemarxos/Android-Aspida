@@ -211,6 +211,23 @@ func (b *Blocklist) extra(base *Blocklist) int {
 	return n
 }
 
+// allowed tells whether an exception (or the user) allows this name or a parent of it.
+func (b *Blocklist) allowed(name string) bool {
+	if b == nil {
+		return false
+	}
+	for d := strings.TrimSuffix(strings.ToLower(name), "."); ; {
+		if _, ok := b.allow[d]; ok {
+			return true
+		}
+		i := strings.IndexByte(d, '.')
+		if i < 0 {
+			return false
+		}
+		d = d[i+1:]
+	}
+}
+
 // Blocked tells whether a name is blocked.
 func (b *Blocklist) Blocked(name string) bool {
 	if b == nil || name == "" {

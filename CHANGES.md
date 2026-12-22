@@ -1,5 +1,9 @@
 # Changes
 
+## 1.6.7
+- **Apps and phone** (AdGuard DNS filter) now works in browsers too, not only in apps. Its exceptions still never undo the other lists' blocks, and servers browsers need for harmless stand-ins keep working.
+- **Hidden trackers (CNAME)**: in browsers Aspida filters, a site's own name that really points to a tracker company (e.g. "data.shop.com" → a tracking company's server) is now caught, as uBlock Origin does in Firefox. Only the files a page loads from it are blocked, never the page you open, so links in emails and offer pages still work.
+
 ## 1.6.6
 - **New group "Apps and phone"** with the **AdGuard DNS filter** (on): blocks ad servers used by apps and games, trackers, and the phone maker's usage data (Xiaomi, Samsung, OPPO, vivo and others). It works in apps and in browsers Aspida doesn't filter; browsers whose pages Aspida filters keep exactly uBlock Origin's lists. Its own exceptions never undo a block from the other lists.
 - **Plain web (HTTP, port 80)**: ad servers are now stopped by the name in the request too, as encrypted connections already were, even when an app found the address on its own.

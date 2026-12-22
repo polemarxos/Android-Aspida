@@ -133,6 +133,7 @@ func (e *Engine) answerDNS(uid int, msg []byte) ([]byte, error) {
 	}
 	resp, err := e.askUpstream(msg)
 	if err == nil {
+		noteCNAMEs(q.name, resp)
 		if n, addrs := dnsAnswers(resp); n != "" {
 			for _, a := range addrs {
 				e.rememberName(a, n)

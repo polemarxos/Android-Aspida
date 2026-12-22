@@ -136,8 +136,8 @@ func blockedDNSResponse(query []byte, q dnsQuestion) []byte {
 
 // Android keeps DNS answers in one cache that every app shares. A name some apps get blocked
 // and others get for real (browsers whose pages Aspida filters reach some ad servers for
-// stand-ins; the apps-only lists skip those browsers) must not be kept there, or an answer
-// meant for one app reaches another. Such answers get a time to live of 0.
+// stand-ins) must not be kept there, or an answer meant for one app reaches another. Such
+// answers get a time to live of 0.
 
 // sharedRisk tells whether apps can get different answers for this name.
 func sharedRisk(name string) bool {
@@ -145,10 +145,44 @@ func sharedRisk(name string) bool {
 	if o == nil || !o.AdBlock {
 		return false
 	}
-	if blocklist.Load().Blocked(name) {
-		return pageFilter.Load().HandlesServer(name)
+	return (blocklist.Load().Blocked(name) || appList.Load().Blocked(name)) && pageFilter.Load().HandlesServer(name)
+}
+
+// dnsCNAMEs returns the names a DNS answer's CNAME records point to.
+func dnsCNAMEs(msg []byte) []string {
+	if len(msg) < 12 || msg[2]&0x80 == 0 {
+		return nil
 	}
-	return appList.Load().Blocked(name)
+	qd := int(binary.BigEndian.Uint16(msg[4:6]))
+	an := int(binary.BigEndian.Uint16(msg[6:8]))
+	off := 12
+	for i := 0; i < qd; i++ {
+		_, o, err := readName(msg, off)
+		if err != nil || o+4 > len(msg) {
+			return nil
+		}
+		off = o + 4
+	}
+	var out []string
+	for i := 0; i < an && i < 64; i++ {
+		_, o, err := readName(msg, off)
+		if err != nil || o+10 > len(msg) {
+			break
+		}
+		typ := binary.BigEndian.Uint16(msg[o : o+2])
+		rd := o + 10
+		rdlen := int(binary.BigEndian.Uint16(msg[o+8 : o+10]))
+		if rd+rdlen > len(msg) {
+			break
+		}
+		if typ == 5 {
+			if t, _, err := readName(msg, rd); err == nil && t != "" {
+				out = append(out, strings.TrimSuffix(strings.ToLower(t), "."))
+			}
+		}
+		off = rd + rdlen
+	}
+	return out
 }
 
 func blockedTTL(name string) uint32 {

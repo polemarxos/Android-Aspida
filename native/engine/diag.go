@@ -185,23 +185,24 @@ var (
 type dnsWaiting struct {
 	at   time.Time
 	name string
+	uid  int
 }
 
-func dnsSent(client netip.AddrPort, msg []byte, name string) {
+func dnsSent(client netip.AddrPort, msg []byte, name string, uid int) {
 	if len(msg) < 2 {
 		return
 	}
 	diag.dnsForwarded.Add(1)
 	dnsWaitMu.Lock()
 	if len(dnsWait) < 4096 {
-		dnsWait[dnsWaitKey{client, uint16(msg[0])<<8 | uint16(msg[1])}] = dnsWaiting{time.Now(), name}
+		dnsWait[dnsWaitKey{client, uint16(msg[0])<<8 | uint16(msg[1])}] = dnsWaiting{time.Now(), name, uid}
 	}
 	dnsWaitMu.Unlock()
 }
 
-func dnsReceived(client netip.AddrPort, msg []byte) {
+func dnsReceived(client netip.AddrPort, msg []byte) (dnsWaiting, bool) {
 	if len(msg) < 2 {
-		return
+		return dnsWaiting{}, false
 	}
 	k := dnsWaitKey{client, uint16(msg[0])<<8 | uint16(msg[1])}
 	dnsWaitMu.Lock()
@@ -212,6 +213,7 @@ func dnsReceived(client netip.AddrPort, msg []byte) {
 		diag.dnsAnswered.Add(1)
 		diag.dnsTime.add(time.Since(t.at).Milliseconds())
 	}
+	return t, ok
 }
 
 // dnsSweep counts queries that got no answer within 5 seconds.

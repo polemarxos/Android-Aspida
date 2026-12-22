@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// Lists only for apps: they block for apps and unfiltered browsers, never for browsers whose
-// pages Aspida filters, and their exceptions don't undo blocks from uBlock's lists.
+// The "Apps and phone" lists count for every app and browser, but their exceptions don't undo
+// blocks from uBlock's lists.
 func TestAppsOnlyLists(t *testing.T) {
 	dir := t.TempDir()
 	base := filepath.Join(dir, "base.txt")
@@ -44,7 +44,7 @@ func TestAppsOnlyLists(t *testing.T) {
 	}{
 		{other, "telemetry.example", true},
 		{other, "x.telemetry.example", true},
-		{browser, "telemetry.example", false}, // filtered browser: uBlock's lists only
+		{browser, "telemetry.example", true},
 		{browser, "ads.example", true},
 		{other, "ads.example", true},  // the apps list's exception doesn't undo uBlock's block
 		{other, "sdk.example", false}, // the user's own "allow" applies to it too
@@ -55,10 +55,5 @@ func TestAppsOnlyLists(t *testing.T) {
 	}
 	if !Blocked("telemetry.example") {
 		t.Error("the app's domain test should see the apps list")
-	}
-	// Without HTTPS filtering every browser gets the apps list too.
-	SetOptions(`{"adblock":true,"sni":true,"dns":["127.0.0.1"]}`)
-	if !blockedFor(browser, "telemetry.example") {
-		t.Error("unfiltered browser should get the apps list")
 	}
 }

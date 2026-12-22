@@ -14,11 +14,11 @@ import (
 func TestHTTPHost(t *testing.T) {
 	for in, want := range map[string]string{
 		"GET /pagead/js/a.js HTTP/1.1\r\nHost: Ads.Example.com\r\nUser-Agent: x\r\n\r\n": "ads.example.com",
-		"POST /x HTTP/1.1\r\nhost: ads.example.com:8080\r\n\r\n":                          "ads.example.com",
-		"GET / HTTP/1.1\r\nUser-Agent: x\r\n":                                             "", // Host not in this piece
-		"\x16\x03\x01 not http":                                                           "",
-		"SSH-2.0-OpenSSH\r\n":                                                             "",
-		"GET / HTTP/1.1\r\nHost: 1.2.3.4\r\n\r\n":                                         "1.2.3.4",
+		"POST /x HTTP/1.1\r\nhost: ads.example.com:8080\r\n\r\n":                         "ads.example.com",
+		"GET / HTTP/1.1\r\nUser-Agent: x\r\n":                                            "", // Host not in this piece
+		"\x16\x03\x01 not http":                                                          "",
+		"SSH-2.0-OpenSSH\r\n":                                                            "",
+		"GET / HTTP/1.1\r\nHost: 1.2.3.4\r\n\r\n":                                        "1.2.3.4",
 	} {
 		if got := httpHost([]byte(in)); got != want {
 			t.Errorf("httpHost(%q) = %q, want %q", in, got, want)
@@ -68,7 +68,7 @@ func TestSharedRiskTTL(t *testing.T) {
 	for name, want := range map[string]bool{
 		"plain-ad.example":   false, // blocked for everyone: same answer, may be cached
 		"standin-ad.example": true,  // filtered browsers reach it for stand-ins
-		"telemetry.example":  true,  // apps-only list
+		"telemetry.example":  false, // same answer for every app
 		"news.example":       false, // allowed for everyone
 	} {
 		if got := sharedRisk(name); got != want {
@@ -132,4 +132,56 @@ func splitDots(s string) []string {
 		}
 	}
 	return out
+}
+
+func dnsAnswerWith(q string, cnames []string) []byte {
+	msg := append([]byte{0x12, 0x34, 0x81, 0x80, 0, 1, 0, byte(len(cnames) + 1), 0, 0, 0, 0}, encodeName(q)...)
+	msg = append(msg, 0, 1, 0, 1)
+	for _, c := range cnames {
+		n := encodeName(c)
+		msg = append(msg, 0xc0, 0x0c, 0, 5, 0, 1, 0, 0, 1, 0x2c, 0, byte(len(n)))
+		msg = append(msg, n...)
+	}
+	msg = append(msg, 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 1, 0x2c, 0, 4, 9, 9, 9, 9)
+	return msg
+}
+
+// A site's own name that points (CNAME) to a tracker company is known as that tracker, as in
+// uBlock on Firefox (the HTTPS filter then blocks the files pages load from it, not the page).
+func TestCNAMECloaking(t *testing.T) {
+	dir := t.TempDir()
+	base, app := filepath.Join(dir, "b.txt"), filepath.Join(dir, "a.txt")
+	os.WriteFile(base, []byte("||tracker.example^\n@@||ok.shop.example^\n||standin.example^\n||standin.example/x.js$script,redirect=noop.js\n"), 0o644)
+	os.WriteFile(app, []byte("||apptracker.example^\n"), 0o644)
+	if _, err := LoadBlocklist(fmt.Sprintf(`{"files":[%q],"appFiles":[%q],"allow":["mine.shop.example"],"pages":true}`, base, app)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { appList.Store(nil); pageFilter.Store(nil) })
+	SetOptions(`{"adblock":true,"sni":true,"dns":["127.0.0.1"]}`)
+	for _, c := range []struct {
+		name    string
+		cnames  []string
+		blocked bool
+	}{
+		{"data.shop.example", []string{"shop.tracker.example"}, true},
+		{"d2.shop.example", []string{"x.cdn.example", "shop.tracker.example"}, true},
+		{"m.shop.example", []string{"m.apptracker.example"}, true},
+		{"www.shop.example", []string{"shop.cdn.example"}, false},        // ordinary CDN
+		{"img.tracker.example", []string{"edge.tracker.example"}, false}, // already blocked by name
+		{"img.other.example", []string{"edge.other.example"}, false},     // same site
+		{"ok.shop.example", []string{"shop.tracker.example"}, false},     // a list's exception
+		{"mine.shop.example", []string{"shop.tracker.example"}, false},   // the user's own "allow"
+		{"v.shop.example", []string{"a.standin.example"}, false},         // stand-in server: page rules decide
+		{"never.shop.example", nil, false},                               // no answer seen
+	} {
+		if c.cnames != nil {
+			noteCNAMEs(c.name, dnsAnswerWith(c.name, c.cnames))
+		}
+		if got := cloakedTracker(c.name) != ""; got != c.blocked {
+			t.Errorf("%s → %v: blocked %v, want %v", c.name, c.cnames, got, c.blocked)
+		}
+	}
+	if !answerRisk("v.shop.example", dnsAnswerWith("v.shop.example", []string{"a.standin.example"})) {
+		t.Error("answer pointing to a stand-in server should not be cached")
+	}
 }

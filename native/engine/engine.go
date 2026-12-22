@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -103,10 +104,10 @@ var (
 	// appList: lists only for apps (and browsers Aspida doesn't filter), with their own
 	// exceptions; filtered browsers keep uBlock's lists alone.
 	appList atomic.Pointer[Blocklist]
-	onWifi    atomic.Bool
-	routes    atomic.Pointer[routeCfg]
-	uidFunc   atomic.Pointer[UIDFunc]
-	Log       = newEventLog()
+	onWifi  atomic.Bool
+	routes  atomic.Pointer[routeCfg]
+	uidFunc atomic.Pointer[UIDFunc]
+	Log     = newEventLog()
 
 	mu      sync.Mutex
 	current *Engine
@@ -331,8 +332,8 @@ func LoadBlocklist(js string) (int, error) {
 		Files    []string `json:"files"`
 		AppFiles []string `json:"appFiles"`
 		Block    []string `json:"block"`
-		Allow []string `json:"allow"`
-		Pages bool     `json:"pages"` // also the rules inside pages (for HTTPS filtering)
+		Allow    []string `json:"allow"`
+		Pages    bool     `json:"pages"` // also the rules inside pages (for HTTPS filtering)
 	}
 	if err := json.Unmarshal([]byte(js), &in); err != nil {
 		return 0, err
@@ -374,14 +375,86 @@ func LoadBlocklist(js string) (int, error) {
 	return b.Size() + a.extra(b), nil
 }
 
-// blockedFor tells whether a list blocks this name for this app: uBlock's lists for everyone,
-// the apps-only lists for everyone except browsers whose pages Aspida filters.
+// blockedFor tells whether a list blocks this name. The "Apps and phone" lists are kept apart
+// (their exceptions only undo their own blocks) but count for every app and browser.
 func blockedFor(uid int, name string) bool {
-	if blocklist.Load().Blocked(name) {
+	return blocklist.Load().Blocked(name) || appList.Load().Blocked(name)
+}
+
+// listsAllow tells whether a list or the user allows this exact name (an exception), so a
+// tracker behind it is left alone too (as uBlock does).
+func listsAllow(name string) bool {
+	return blocklist.Load().allowed(name) || appList.Load().allowed(name)
+}
+
+// CNAME following, as uBlock Origin does in Firefox: a site's own name that is really another
+// company's tracker ("data.shop.example" → "shop.tracker.com") is blocked when that company's
+// server is. Like uBlock it is done only for the files a page loads in browsers Aspida
+// filters, never for the page itself: marketing pages and links in emails often sit on such
+// names. Names of the same site, and names a list or the user allows, are left alone. Other
+// apps rely on the "Apps and phone" list, which names known cloaked trackers.
+
+var (
+	cnameMu sync.Mutex
+	cnameOf = map[string]cnameEntry{}
+)
+
+type cnameEntry struct {
+	targets []string
+	until   int64
+}
+
+// noteCNAMEs keeps the names a DNS answer points to, for a few minutes.
+func noteCNAMEs(name string, answer []byte) {
+	t := dnsCNAMEs(answer)
+	if len(t) == 0 {
+		return
+	}
+	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	cnameMu.Lock()
+	if len(cnameOf) > 20000 {
+		cnameOf = map[string]cnameEntry{}
+	}
+	cnameOf[name] = cnameEntry{t, time.Now().Unix() + 600}
+	cnameMu.Unlock()
+}
+
+// cloakedTracker returns the tracker a name points to, or "".
+func cloakedTracker(name string) string {
+	o := opts.Load()
+	if o == nil || !o.AdBlock {
+		return ""
+	}
+	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	cnameMu.Lock()
+	e, ok := cnameOf[name]
+	cnameMu.Unlock()
+	if !ok || e.until < time.Now().Unix() || blockedFor(0, name) || listsAllow(name) {
+		return ""
+	}
+	for _, t := range e.targets {
+		if sameSite(t, name) {
+			continue
+		}
+		if blockedFor(0, t) && !pageFilter.Load().HandlesServer(t) {
+			return t
+		}
+	}
+	return ""
+}
+
+// answerRisk tells whether a DNS answer must stay out of Android's shared cache (see sharedRisk),
+// also through the names it points to.
+func answerRisk(name string, answer []byte) bool {
+	if sharedRisk(name) {
 		return true
 	}
-	a := appList.Load()
-	return a != nil && a.Blocked(name) && !filtersHTTPS(uid)
+	for _, t := range dnsCNAMEs(answer) {
+		if sharedRisk(t) {
+			return true
+		}
+	}
+	return false
 }
 
 // CountList tells how many servers a single list file blocks here (rules for parts of pages don't count).
@@ -812,7 +885,7 @@ func (e *Engine) dnsQuery(p *packet, pkt []byte) {
 		e.writeTun(buildUDP(p.dstAP(), p.srcAP(), resp))
 		return
 	}
-	dnsSent(p.srcAP(), p.payload, q.name)
+	dnsSent(p.srcAP(), p.payload, q.name, uid)
 	e.natOut(p, pkt)
 	e.send(true, pkt) // all DNS goes through the tunnel when there is one
 }
@@ -854,20 +927,21 @@ func (e *Engine) toTun(pkt []byte) {
 	p, ok := parsePacket(pkt)
 	if ok && (p.proto == protoTCP || p.proto == protoUDP) && p.l4Len > 0 {
 		if p.sport == 53 {
+			e.natMu.Lock()
+			n, found := e.nat[natKey{p.proto, p.dstAP()}]
+			e.natMu.Unlock()
 			if p.proto == protoUDP {
 				dnsReceived(p.dstAP(), p.payload)
 				if name, addrs := dnsAnswers(p.payload); name != "" {
+					noteCNAMEs(name, p.payload)
 					for _, a := range addrs {
 						e.rememberName(a, name)
 					}
-					if sharedRisk(name) && zeroTTLs(p.payload) {
+					if answerRisk(name, p.payload) && zeroTTLs(p.payload) {
 						fixChecksums(pkt)
 					}
 				}
 			}
-			e.natMu.Lock()
-			n, found := e.nat[natKey{p.proto, p.dstAP()}]
-			e.natMu.Unlock()
 			if found && n.upstream == p.src && p.ver == 4 {
 				setAddr(pkt, 4, true, VirtualDNS)
 				fixChecksums(pkt)

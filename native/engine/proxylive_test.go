@@ -40,7 +40,11 @@ func TestLiveProxy(t *testing.T) {
 	for _, n := range strings.Split(os.Getenv("ASPIDA_NAMES"), ",") {
 		files = append(files, filepath.Join(os.Getenv("ASPIDA_LISTS"), n))
 	}
-	js, _ := json.Marshal(map[string]any{"files": files, "pages": true})
+	var appFiles []string
+	if a := os.Getenv("ASPIDA_APPFILES"); a != "" {
+		appFiles = strings.Split(a, ",")
+	}
+	js, _ := json.Marshal(map[string]any{"files": files, "appFiles": appFiles, "pages": true})
 	if _, err := LoadBlocklist(string(js)); err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +100,7 @@ func TestLiveProxy(t *testing.T) {
 				}
 				host, port, _ := net.SplitHostPort(req.Host)
 				// What DNS / server-name blocking does on the phone.
-				if blocklist.Load().Blocked(host) && !pageFilter.Load().HandlesServer(host) {
+				if blockedFor(uid, host) && !pageFilter.Load().HandlesServer(host) {
 					mu.Lock()
 					blocked++
 					mu.Unlock()

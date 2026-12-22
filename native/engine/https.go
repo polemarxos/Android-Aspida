@@ -319,7 +319,7 @@ func HTTPSStatus() string {
 // blockedByName tells whether ad blocking is on and a list blocks this server by name.
 func blockedByName(name string) bool {
 	o := opts.Load()
-	return o != nil && o.AdBlock && blocklist.Load().Blocked(name)
+	return o != nil && o.AdBlock && (blocklist.Load().Blocked(name) || appList.Load().Blocked(name))
 }
 
 // browserHandles tells whether a server a list blocks by name should still be reached by this
@@ -1073,7 +1073,11 @@ func (h *pageProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := h.describe(r)
-	if pf := pageFilter.Load(); pf != nil && !(h.plain && siteExcluded(host)) && (pf.Blocked(q) || pf.Blocked(popupOf(r, q))) {
+	cloaked := q.Type != tDocument && cloakedTracker(host) != ""
+	if cloaked {
+		diag.step("cname_tracker_blocked")
+	}
+	if pf := pageFilter.Load(); pf != nil && !(h.plain && siteExcluded(host)) && (cloaked || pf.Blocked(q) || pf.Blocked(popupOf(r, q))) {
 		path := r.URL.Path
 		if len(path) > 90 {
 			path = path[:90]
