@@ -100,6 +100,9 @@ var (
 	opts      atomic.Pointer[Options]
 	rules     atomic.Pointer[map[int]Rule]
 	blocklist atomic.Pointer[Blocklist]
+	// appList: lists only for apps (and browsers Aspida doesn't filter), with their own
+	// exceptions; filtered browsers keep uBlock's lists alone.
+	appList atomic.Pointer[Blocklist]
 	onWifi    atomic.Bool
 	routes    atomic.Pointer[routeCfg]
 	uidFunc   atomic.Pointer[UIDFunc]
@@ -155,6 +158,9 @@ func (f *flow) feedHello(p *packet) (sni string, done bool) {
 	f.helloSeen++
 	if f.hello == nil {
 		if p.payload[0] != 22 { // not a TLS handshake record
+			if p.dport == 80 {
+				return httpHost(p.payload), true // plain HTTP: the Host line names the server
+			}
 			return "", true
 		}
 		f.helloNext = p.seq
@@ -322,8 +328,9 @@ func SetRules(js string) error {
 // active block list. It returns the number of blocked entries.
 func LoadBlocklist(js string) (int, error) {
 	var in struct {
-		Files []string `json:"files"`
-		Block []string `json:"block"`
+		Files    []string `json:"files"`
+		AppFiles []string `json:"appFiles"`
+		Block    []string `json:"block"`
 		Allow []string `json:"allow"`
 		Pages bool     `json:"pages"` // also the rules inside pages (for HTTPS filtering)
 	}
@@ -352,8 +359,29 @@ func LoadBlocklist(js string) (int, error) {
 	for _, d := range in.Allow {
 		b.AllowDomain(d)
 	}
+	var a *Blocklist
+	if len(in.AppFiles) > 0 {
+		a = NewBlocklist()
+		for _, f := range in.AppFiles {
+			_ = a.AddFile(f)
+		}
+		for _, d := range in.Allow {
+			a.AllowDomain(d)
+		}
+	}
 	blocklist.Store(b)
-	return b.Size(), nil
+	appList.Store(a)
+	return b.Size() + a.extra(b), nil
+}
+
+// blockedFor tells whether a list blocks this name for this app: uBlock's lists for everyone,
+// the apps-only lists for everyone except browsers whose pages Aspida filters.
+func blockedFor(uid int, name string) bool {
+	if blocklist.Load().Blocked(name) {
+		return true
+	}
+	a := appList.Load()
+	return a != nil && a.Blocked(name) && !filtersHTTPS(uid)
 }
 
 // CountList tells how many servers a single list file blocks here (rules for parts of pages don't count).
@@ -387,7 +415,9 @@ func ResetStats() { Log.resetStats() }
 func RestoreStats(js string) error { return Log.restore(js) }
 
 // Blocked tells whether a name is on the active block list (used by the app's "test a domain").
-func Blocked(name string) bool { return blocklist.Load().Blocked(name) }
+func Blocked(name string) bool {
+	return blocklist.Load().Blocked(name) || appList.Load().Blocked(name)
+}
 
 // WGStatus describes the tunnel as JSON.
 func WGStatus() string {
@@ -559,13 +589,16 @@ func (e *Engine) outbound(pkt []byte) {
 		f.sniDone = done
 		if sni != "" {
 			e.rememberName(p.dst, sni)
-			if f.filter {
+			if f.filter && p.dport != 80 {
 				f.appSNI.Store(sni)
 			}
 			o := opts.Load()
 			act := ActAllowed
-			if o.AdBlock && o.SNI && blocklist.Load().Blocked(sni) && !(f.filter && browserHandles(f.uid, sni)) {
+			if o.AdBlock && o.SNI && blockedFor(f.uid, sni) && !(f.filter && browserHandles(f.uid, sni)) &&
+				!(p.dport == 80 && browserHandles(f.uid, sni)) {
 				act = ActSNI
+			} else if p.dport == 80 {
+				// plain HTTP: only ad servers are checked here
 			} else if o.BlockDoH && isDoHServer(sni) && !(f.filter && answersDoH(f.uid)) {
 				act = ActDoH
 			} else if o.BlockDoH && p.dport == 443 && isIPName(sni) && dohAddr(p.dst) {
@@ -646,7 +679,7 @@ func (e *Engine) outbound(pkt []byte) {
 				e.refuse(&p, f)
 				return
 			}
-			if o.AdBlock && o.SNI && blocklist.Load().Blocked(sni) {
+			if o.AdBlock && o.SNI && blockedFor(f.uid, sni) {
 				f.blocked = ActSNI
 				diag.quicBlocked.Add(1)
 				Log.add(Event{UID: f.uid, Kind: "udp", Host: sni, Addr: p.dst.String(), Port: int(p.dport), Act: ActSNI})
@@ -770,7 +803,7 @@ func (e *Engine) dnsQuery(p *packet, pkt []byte) {
 		act = ActFirewall
 	} else if o.BlockDoH && isDoHServer(q.name) && !answersDoH(uid) {
 		act = ActDoH
-	} else if o.AdBlock && blocklist.Load().Blocked(q.name) && !browserHandles(uid, q.name) {
+	} else if o.AdBlock && blockedFor(uid, q.name) && !browserHandles(uid, q.name) {
 		act = ActAd
 	}
 	Log.add(Event{UID: uid, Kind: "dns", Host: q.name, Act: act, QType: int(q.qtype)})
@@ -826,6 +859,9 @@ func (e *Engine) toTun(pkt []byte) {
 				if name, addrs := dnsAnswers(p.payload); name != "" {
 					for _, a := range addrs {
 						e.rememberName(a, name)
+					}
+					if sharedRisk(name) && zeroTTLs(p.payload) {
+						fixChecksums(pkt)
 					}
 				}
 			}

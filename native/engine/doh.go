@@ -124,7 +124,7 @@ func (e *Engine) answerDNS(uid int, msg []byte) ([]byte, error) {
 	o := opts.Load()
 	if uid%100000 >= 10000 && fwBlocked(uid) {
 		act = ActFirewall
-	} else if o.AdBlock && blocklist.Load().Blocked(q.name) && !browserHandles(uid, q.name) {
+	} else if o.AdBlock && blockedFor(uid, q.name) && !browserHandles(uid, q.name) {
 		act = ActAd
 	}
 	Log.add(Event{UID: uid, Kind: "dns", Host: q.name, Act: act, QType: int(q.qtype)})

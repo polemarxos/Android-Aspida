@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"encoding/binary"
 	"strings"
 )
@@ -83,6 +84,37 @@ func parseSNI(b []byte) string {
 			list = list[3+nl:]
 		}
 		return ""
+	}
+	return ""
+}
+
+// httpHost returns the server name from the start of a plain HTTP request ("Host:" line),
+// or "" if the data isn't an HTTP request or the line isn't in this first piece.
+func httpHost(b []byte) string {
+	sp := bytes.IndexByte(b, ' ')
+	if sp < 3 || sp > 8 {
+		return ""
+	}
+	for _, c := range b[:sp] {
+		if c < 'A' || c > 'Z' {
+			return ""
+		}
+	}
+	end := bytes.Index(b, []byte("\r\n\r\n"))
+	if end < 0 {
+		end = len(b)
+	}
+	for _, line := range bytes.Split(b[:end], []byte("\r\n"))[1:] {
+		if len(line) > 5 && strings.EqualFold(string(line[:5]), "host:") {
+			h := strings.ToLower(strings.TrimSpace(string(line[5:])))
+			if i := strings.LastIndexByte(h, ':'); i > 0 && !strings.Contains(h, "]") {
+				h = h[:i]
+			}
+			if validDomain(h) {
+				return h
+			}
+			return ""
+		}
 	}
 	return ""
 }

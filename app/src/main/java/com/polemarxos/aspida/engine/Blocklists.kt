@@ -21,6 +21,7 @@ enum class ListCategory(val label: String, val description: String) {
     COOKIES("Cookie notices", "Cookie pop-ups"),
     ANNOYANCES("Annoyances", "Pop-ups, newsletters, chat boxes and app banners"),
     REGIONS("Regions, languages", "Ads on sites in other languages"),
+    APPS("Apps and phone", "Ads, trackers and phone-maker data in apps"),
 }
 
 /**
@@ -34,6 +35,8 @@ data class BlockList(
     val category: ListCategory,
     val defaultOn: Boolean,
     val urls: List<String>,
+    /** Only for apps (and browsers Aspida doesn't filter): filtered browsers keep uBlock's lists. */
+    val appsOnly: Boolean = false,
 )
 
 private const val UA = "https://ublockorigin.github.io/uAssets/"
@@ -73,6 +76,9 @@ object Blocklists {
 
         BlockList("greek", "Greek AdBlock Filter", "Ads on Greek and Cypriot sites",
             ListCategory.REGIONS, true, listOf("https://www.void.gr/kargig/void-gr-filters.txt")),
+
+        BlockList("ag-dns", "AdGuard DNS filter", "Ad, tracker and phone-maker data servers used by apps",
+            ListCategory.APPS, true, listOf("https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt"), appsOnly = true),
     )
 
     private val _total = MutableStateFlow(0)
@@ -131,12 +137,14 @@ object Blocklists {
         val paths = LinkedHashSet<String>()
         // Aspida's own rules: always (small; fixes the lists can't, like ad servers that change name).
         paths += copyAsset(ctx, "builtin-blocklist.txt", File(dir(ctx), "builtin.txt")).absolutePath
+        val appPaths = LinkedHashSet<String>()
         for (l in all) {
             if (!enabled(l)) continue
-            for (f in files(ctx, l)) if (f.exists()) paths += f.absolutePath
+            for (f in files(ctx, l)) if (f.exists()) (if (l.appsOnly) appPaths else paths) += f.absolutePath
         }
         val js = JSONObject()
             .put("files", JSONArray(paths.toList()))
+            .put("appFiles", JSONArray(appPaths.toList()))
             .put("block", JSONArray(Store.blockedDomains))
             .put("allow", JSONArray(Store.allowedDomains))
             // The rules for inside pages only when page filtering can work (they take memory).

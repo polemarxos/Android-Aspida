@@ -192,6 +192,25 @@ func (b *Blocklist) AllowDomain(d string) {
 	}
 }
 
+// extra counts this list's blocked entries that base doesn't already have.
+func (b *Blocklist) extra(base *Blocklist) int {
+	if b == nil {
+		return 0
+	}
+	n := 0
+	for d := range b.exact {
+		if b.Blocked(d) && !base.Blocked(d) {
+			n++
+		}
+	}
+	for d := range b.suffix {
+		if b.Blocked(d) && !base.Blocked(d) {
+			n++
+		}
+	}
+	return n
+}
+
 // Blocked tells whether a name is blocked.
 func (b *Blocklist) Blocked(name string) bool {
 	if b == nil || name == "" {

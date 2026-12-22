@@ -1,5 +1,10 @@
 # Changes
 
+## 1.6.6
+- **New group "Apps and phone"** with the **AdGuard DNS filter** (on): blocks ad servers used by apps and games, trackers, and the phone maker's usage data (Xiaomi, Samsung, OPPO, vivo and others). It works in apps and in browsers Aspida doesn't filter; browsers whose pages Aspida filters keep exactly uBlock Origin's lists. Its own exceptions never undo a block from the other lists.
+- **Plain web (HTTP, port 80)**: ad servers are now stopped by the name in the request too, as encrypted connections already were, even when an app found the address on its own.
+- **Fixed**: right after a browser had reached an ad server (to get a harmless stand-in), other apps could reach the real server for a minute or two, because Android shares DNS answers between apps. Such answers are no longer kept.
+
 ## 1.6.5
 - **Simpler Home screen**: the "HTTPS ad blocking" switch is gone. Blocking ad servers in encrypted connections now simply follows the **Ad Blocking** switch (it never needed the certificate).
 - "Ad blocking" is now written "Ad Blocking".

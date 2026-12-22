@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material.icons.filled.Dns
@@ -79,6 +80,7 @@ private fun ListCategory.icon(): ImageVector = when (this) {
     ListCategory.COOKIES -> Icons.Default.Cookie
     ListCategory.ANNOYANCES -> Icons.Default.WebAssetOff
     ListCategory.REGIONS -> Icons.Default.Translate
+    ListCategory.APPS -> Icons.Default.PhoneAndroid
 }
 
 @Composable

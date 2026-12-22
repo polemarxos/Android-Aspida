@@ -127,11 +127,69 @@ func blockedDNSResponse(query []byte, q dnsQuestion) []byte {
 	rr[0], rr[1] = 0xc0, 0x0c
 	binary.BigEndian.PutUint16(rr[2:4], q.qtype)
 	binary.BigEndian.PutUint16(rr[4:6], 1)
-	binary.BigEndian.PutUint32(rr[6:10], 60)
+	binary.BigEndian.PutUint32(rr[6:10], blockedTTL(q.name))
 	binary.BigEndian.PutUint16(rr[10:12], uint16(len(rdata)))
 	resp = append(resp, rr...)
 	resp = append(resp, rdata...)
 	return resp
+}
+
+// Android keeps DNS answers in one cache that every app shares. A name some apps get blocked
+// and others get for real (browsers whose pages Aspida filters reach some ad servers for
+// stand-ins; the apps-only lists skip those browsers) must not be kept there, or an answer
+// meant for one app reaches another. Such answers get a time to live of 0.
+
+// sharedRisk tells whether apps can get different answers for this name.
+func sharedRisk(name string) bool {
+	o := opts.Load()
+	if o == nil || !o.AdBlock {
+		return false
+	}
+	if blocklist.Load().Blocked(name) {
+		return pageFilter.Load().HandlesServer(name)
+	}
+	return appList.Load().Blocked(name)
+}
+
+func blockedTTL(name string) uint32 {
+	if sharedRisk(name) {
+		return 0
+	}
+	return 60
+}
+
+// zeroTTLs sets every record's time to live to 0 in a DNS answer, so it isn't cached.
+func zeroTTLs(msg []byte) bool {
+	if len(msg) < 12 {
+		return false
+	}
+	qd := int(binary.BigEndian.Uint16(msg[4:6]))
+	rr := int(binary.BigEndian.Uint16(msg[6:8])) + int(binary.BigEndian.Uint16(msg[8:10])) + int(binary.BigEndian.Uint16(msg[10:12]))
+	off := 12
+	for i := 0; i < qd; i++ {
+		_, o, err := readName(msg, off)
+		if err != nil || o+4 > len(msg) {
+			return false
+		}
+		off = o + 4
+	}
+	changed := false
+	for i := 0; i < rr && i < 128; i++ {
+		_, o, err := readName(msg, off)
+		if err != nil || o+10 > len(msg) {
+			break
+		}
+		typ := binary.BigEndian.Uint16(msg[o : o+2])
+		if typ != 41 { // the OPT record's "TTL" holds flags, not a time
+			binary.BigEndian.PutUint32(msg[o+4:o+8], 0)
+			changed = true
+		}
+		off = o + 10 + int(binary.BigEndian.Uint16(msg[o+8:o+10]))
+		if off > len(msg) {
+			break
+		}
+	}
+	return changed
 }
 
 // dnsAnswers returns the question name and the A/AAAA addresses of a DNS response, so that
