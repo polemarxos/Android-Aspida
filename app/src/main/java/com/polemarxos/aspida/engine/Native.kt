@@ -38,6 +38,8 @@ object Native {
     /** Adds saved counters (the JSON of [stats]) to the current ones. */
     @JvmStatic external fun restoreStats(json: String): Boolean
     @JvmStatic external fun wgStatus(): String
+    /** Moves WireGuard to a new local port (a fresh connection) without restarting. */
+    @JvmStatic external fun wgNewPort(): Boolean
     @JvmStatic external fun isBlocked(name: String): Boolean
     /** A new certificate authority for HTTPS filtering: {"cert":PEM,"key":PEM}, or "". */
     @JvmStatic external fun newCA(): String

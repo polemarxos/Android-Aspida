@@ -269,49 +269,93 @@ class AspidaVpnService : VpnService() {
     }
 
     // ---- WireGuard watchdog ----
-    // A WireGuard connection can die without any error (the server restarts, the router forgets
-    // the connection). With keepalive the handshake repeats every 2 minutes while connected, so
-    // no handshake for 4 minutes, or nothing coming back while much is sent, means it's gone:
-    // reconnect, at most once a minute.
+    // A WireGuard connection can die without any error. Seen on the user's phone: the server
+    // still answers ping and other connections, but no longer this one UDP connection, while a
+    // fresh one works at once (a router or the network on the way forgot or blocked it).
+    // While data is sent, WireGuard renews its keys every 2 minutes and retries every 5 s, so:
+    //  1. apps sent something for 20 s and nothing came back, no handshake for 2 min 10 s while
+    //     sending, or no answer 20 s after the start → move WireGuard to a new local port and
+    //     greet the server from it at once (nothing restarts);
+    //  2. still nothing 30 s later → reconnect everything, at most once a minute.
+    // Small keepalives alone (WireGuard's own, every 20 s) never count as "sent something".
+    // The first time a problem is seen, WgDrops checks the ways around the server for the log.
 
     private var wgLastCheck = 0L
     private var wgLastTx = 0L
     private var wgLastRx = 0L
     private var wgLastRestart = 0L
-    private var wgStrikes = 0
+    private var wgNewPortAt = 0L
+    private var wgLastHs = 0L
+    private var wgQuietSent = 0L // bytes sent since anything last came back
+    private var wgQuietChecks = 0
+    private var wgProbe: Job? = null
 
     private fun checkWireGuard() {
         val st = _state.value as? VpnState.On ?: return
         if (st.tunnel == null || !Native.available()) return
         val now = System.currentTimeMillis()
-        if (now - wgLastCheck < 30_000) return
+        if (now - wgLastCheck < 10_000) return
         val js = runCatching { org.json.JSONObject(Native.wgStatus()) }.getOrNull() ?: return
         val hs = js.optLong("handshake") * 1000
         val tx = js.optLong("tx")
         val rx = js.optLong("rx")
         val sinceStart = now - debugLastStart
         val firstCheck = wgLastCheck == 0L || tx < wgLastTx // new engine: counters restarted
-        val sent = tx - wgLastTx
-        val got = rx - wgLastRx
+        val sent = if (firstCheck) 0 else tx - wgLastTx
+        val got = if (firstCheck) 0 else rx - wgLastRx
         wgLastCheck = now
         wgLastTx = tx
         wgLastRx = rx
-        val why = when {
-            hs == 0L && sinceStart > 45_000 -> "no answer from the server since the start"
-            // Only while something is being sent: after the phone slept, WireGuard renews by itself.
-            !firstCheck && hs > 0 && now - hs > 240_000 && sent > 0 -> "no handshake for ${(now - hs) / 60_000} min"
-            !firstCheck && sent > 20_000 && got == 0L -> "sent ${sent / 1024} KB in 30 s, nothing came back"
-            else -> {
-                wgStrikes = 0
-                return
-            }
+        if (hs > 0 && hs != wgLastHs) {
+            wgLastHs = hs
+            wgNewPortAt = 0L
+            WgDrops.handshake(hs)
         }
-        // Twice in a row (a minute), so a short gap isn't mistaken for a dead connection.
-        if (++wgStrikes < 2 || now - wgLastRestart < 60_000) return
-        wgStrikes = 0
+        // Counts checks in a row where apps sent more than keepalives (32 bytes each) and
+        // nothing at all came back. A TCP connection always gets something back within 10 s.
+        if (!firstCheck && got == 0L && sent > 256) {
+            wgQuietSent += sent
+            wgQuietChecks++
+        } else {
+            wgQuietSent = 0L
+            wgQuietChecks = 0
+        }
+        val why = when {
+            hs == 0L && sinceStart > 20_000 -> "no answer from the server since the start"
+            // Only while something is being sent: after the phone slept, WireGuard renews by itself.
+            !firstCheck && hs > 0 && now - hs > 130_000 && sent > 0 -> "no handshake for ${(now - hs) / 60_000} min ${(now - hs) / 1000 % 60} s"
+            !firstCheck && sent > 10_000 && got == 0L -> "sent ${sent / 1024} KB in 10 s, nothing came back"
+            wgQuietChecks >= 2 && wgQuietSent >= 1024 -> "apps sent ${wgQuietSent / 1024} KB in ${wgQuietChecks * 10} s, nothing came back"
+            else -> null
+        }
+        if (why == null) {
+            // Data comes back again (after a new port that worked without a new handshake).
+            if (got > 0) wgNewPortAt = 0L
+            return
+        }
+        if (wgNewPortAt == 0L) {
+            if (wgProbe?.isActive != true) {
+                val endpoint = js.optString("endpoint")
+                val net = followed
+                val cm = getSystemService(ConnectivityManager::class.java)
+                val sentKb = sent / 1024
+                val gotKb = got / 1024
+                wgProbe = scope.launch(Dispatchers.IO) {
+                    val rec = WgDrops.begin(cm, net, why, sentKb, gotKb)
+                    if (Native.available() && Native.wgNewPort()) WgDrops.newPort()
+                    WgDrops.checks(rec, net, endpoint)
+                }
+            }
+            wgNewPortAt = now
+            note("WireGuard: $why, trying a new port")
+            return
+        }
+        if (now - wgNewPortAt < 30_000 || now - wgLastRestart < 60_000) return
+        wgNewPortAt = 0L
         wgLastRestart = now
         wgLastCheck = 0L
         note("WireGuard: $why, reconnecting")
+        WgDrops.reconnecting()
         requestStart()
     }
 
@@ -415,6 +459,7 @@ class AspidaVpnService : VpnService() {
 
     /** Stops the VPN (ad blocking, firewall, WireGuard) but keeps Aspida ready to start again. */
     private fun pauseForNetwork(why: String) {
+        WgDrops.abandon("network changed")
         waitingForNetwork = true
         if (Native.available()) Native.stop()
         runCatching { setUnderlyingNetworks(null) }

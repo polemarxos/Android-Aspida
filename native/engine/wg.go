@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bufio"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"strconv"
@@ -166,5 +167,34 @@ func (t wgTun) Close() error {
 		close(t.s.closed)
 		close(t.s.events)
 	})
+	return nil
+}
+
+// newPort moves WireGuard to a new local port. When a router or the network on the way forgets
+// or blocks one UDP connection (the server still answers ping and other connections), a new
+// port starts a fresh connection at once, without restarting anything else.
+func (s *wgSink) newPort() error {
+	if err := s.dev.IpcSet("listen_port=0\n"); err != nil {
+		return err
+	}
+	// Greet the server from the new port right away, so a dead connection comes back in
+	// about a second instead of at the next 5 s retry or the next key renewal.
+	cfg, err := s.dev.IpcGet()
+	if err != nil {
+		return nil
+	}
+	for _, line := range strings.Split(cfg, "\n") {
+		hexKey, ok := strings.CutPrefix(line, "public_key=")
+		if !ok {
+			continue
+		}
+		var pk device.NoisePublicKey
+		if b, err := hex.DecodeString(hexKey); err == nil && len(b) == len(pk) {
+			copy(pk[:], b)
+			if p := s.dev.LookupPeer(pk); p != nil {
+				p.SendHandshakeInitiation(false)
+			}
+		}
+	}
 	return nil
 }

@@ -508,6 +508,17 @@ func WGStatus() string {
 	return string(b)
 }
 
+// WGNewPort moves WireGuard to a new local port (see wgSink.newPort).
+func WGNewPort() bool {
+	mu.Lock()
+	e := current
+	mu.Unlock()
+	if e == nil || e.wg == nil {
+		return false
+	}
+	return e.wg.newPort() == nil
+}
+
 // Running tells whether a session is active.
 func Running() bool {
 	mu.Lock()

@@ -105,6 +105,14 @@ func aspidaRestoreStats(js *C.char) C.int {
 //export aspidaWgStatus
 func aspidaWgStatus() *C.char { return cstr(engine.WGStatus()) }
 
+//export aspidaWgNewPort
+func aspidaWgNewPort() C.int {
+	if engine.WGNewPort() {
+		return 1
+	}
+	return 0
+}
+
 //export aspidaIsBlocked
 func aspidaIsBlocked(name *C.char) C.int {
 	if engine.Blocked(C.GoString(name)) {

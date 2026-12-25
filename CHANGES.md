@@ -1,5 +1,9 @@
 # Changes
 
+## 1.6.8
+- **WireGuard comes back much faster** when the server stops answering: if apps send something for about 20 seconds and nothing comes back, Aspida moves WireGuard to a new port and greets the server from it at once, without restarting anything else. If that doesn't help, it reconnects everything 30 seconds later.
+- **Debug log: "WireGuard drops"**: each time the server stops answering, Aspida checks at once whether the server still answers a ping and a connection, whether the internet outside the VPN works, and how fast WireGuard comes back after reconnecting. This shows where the problem is.
+
 ## 1.6.7
 - **Apps and phone** (AdGuard DNS filter) now works in browsers too, not only in apps. Its exceptions still never undo the other lists' blocks, and servers browsers need for harmless stand-ins keep working.
 - **Hidden trackers (CNAME)**: in browsers Aspida filters, a site's own name that really points to a tracker company (e.g. "data.shop.com" → a tracking company's server) is now caught, as uBlock Origin does in Firefox. Only the files a page loads from it are blocked, never the page you open, so links in emails and offer pages still work.

@@ -172,6 +172,12 @@ Java_com_polemarxos_aspida_engine_Native_wgStatus(JNIEnv *env, jclass c) {
 }
 
 JNIEXPORT jboolean JNICALL
+Java_com_polemarxos_aspida_engine_Native_wgNewPort(JNIEnv *env, jclass c) {
+    (void)env; (void)c;
+    return aspidaWgNewPort() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
 Java_com_polemarxos_aspida_engine_Native_isBlocked(JNIEnv *env, jclass c, jstring name) {
     (void)c;
     const char *s = UTF(name);

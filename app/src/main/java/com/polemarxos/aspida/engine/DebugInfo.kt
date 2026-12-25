@@ -68,6 +68,10 @@ object DebugInfo {
         AspidaVpnService.debugHistory().ifEmpty { listOf("-") }.forEach { appendLine(it) }
         appendLine()
 
+        appendLine("[WireGuard drops]")
+        WgDrops.lines().ifEmpty { listOf("-") }.forEach { appendLine(it) }
+        appendLine()
+
         appendLine("[Network]")
         appendLine(network(ctx))
         val privateDns = runCatching {

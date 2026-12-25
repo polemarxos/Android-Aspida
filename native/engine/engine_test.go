@@ -664,6 +664,38 @@ func TestWireGuardMode(t *testing.T) {
 	if s := WGStatus(); !strings.Contains(s, `"tunnel":true`) || strings.Contains(s, `"handshake":0`) {
 		t.Fatalf("status %s", s)
 	}
+	// A new local port (what Aspida does when the server stops answering one connection):
+	// the tunnel keeps working, and the server now sees the phone at another port.
+	peerPort := func() string {
+		g, _ := server.IpcGet()
+		for _, l := range strings.Split(g, "\n") {
+			if strings.HasPrefix(l, "endpoint=") {
+				return l
+			}
+		}
+		return ""
+	}
+	before := peerPort()
+	time.Sleep(5100 * time.Millisecond) // WireGuard sends at most one greeting per 5 s
+	if !WGNewPort() {
+		t.Fatal("new port failed")
+	}
+	// The new port greets the server by itself, before any app sends anything.
+	greeted := false
+	for i := 0; i < 30 && !greeted; i++ {
+		time.Sleep(100 * time.Millisecond)
+		p := peerPort()
+		greeted = p != "" && p != before
+	}
+	if !greeted {
+		t.Fatal("server did not hear from the new port by itself")
+	}
+	if err := dialEcho(ph, netip.MustParseAddrPort("10.66.0.1:7")); err != nil {
+		t.Fatalf("through tunnel after a new port: %v", err)
+	}
+	if after := peerPort(); after == before || after == "" {
+		t.Fatalf("server sees the same port: %s → %s", before, after)
+	}
 	// Split tunneling: with the tunnel on, an app outside it reaches the network directly,
 	// and an app inside it can only reach what is behind the tunnel.
 	direct := echoServer(t, hostIP(t))
